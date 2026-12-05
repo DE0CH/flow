@@ -552,6 +552,12 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     private func updateProgressViews(chapter: String, percent: Int) {
         chapterLabel.text = chapter
         pctLabel.text = "\(percent)%"
+        let safe = view.safeAreaInsets
+        let x0 = safe.left
+        let w = view.bounds.width - safe.left - safe.right
+        let pctW = pctLabel.naturalWidth + 6
+        pctLabel.frame = CGRect(x: x0 + w - 16 - pctW, y: 3 + 9, width: pctW, height: 18)
+        chapterLabel.frame = CGRect(x: x0 + 16, y: 3 + 9, width: max(0, w - 32 - pctW - 8), height: 18)
         progressFill.frame = CGRect(x: 0, y: 0, width: (view.bounds.width * CGFloat(percent) / 100).rounded(), height: 3)
     }
 

@@ -104,7 +104,7 @@ function buildTypographyCss(typo, theme, customFonts) {
     }
   }
 
-  let css = `${fontFaceCss}\nhtml, body { background: ${(theme && theme.bg) || 'transparent'} !important; }\n`
+  let css = `${fontFaceCss}\nhtml, body { background: ${(theme && theme.bg) || 'transparent'} !important; -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }\n`
   css += `a, article, cite, div, li, p, pre, span, table, body { ${rules.join(' ')} }\n`
   css += `a:any-link { color: ${theme && theme.dark ? '#5aa9ff' : '#005eb8'} !important; text-decoration: none !important; }\n`
   css += `img { max-width: 100% !important; height: auto !important; }\n`
@@ -371,6 +371,30 @@ window.FlowBridge = {
           cum += s.length || 0
         }
         post('sectionsLoaded', { images, sectionPercents })
+        // Re-emit exact percentage for the currently displayed location now that section lengths are known
+        try {
+          const loc = currentRendition && currentRendition.currentLocation()
+          if (loc && loc.start) {
+            const start = loc.start
+            const i = currentSections.findIndex((s) => s.href === start.href)
+            if (i >= 0 && tot > 0) {
+              const prevLen = currentSections.slice(0, i).reduce((acc, s) => acc + (s.length || 0), 0)
+              const curLen = currentSections[i].length || 0
+              const disp = start.displayed && start.displayed.total ? start.displayed.page / start.displayed.total : 0
+              const pct = Math.max(0, Math.min(1, (prevLen / tot) + (curLen / tot) * disp))
+              const navItem = findNavItem(currentNav && currentNav.toc, start.href)
+              post('relocated', {
+                cfi: start.cfi,
+                percentage: pct,
+                chapterTitle: navItem ? navItem.label.trim() : '',
+                spineIndex: start.index || 0,
+                atStart: Boolean(loc.atStart),
+                atEnd: Boolean(loc.atEnd),
+                href: start.href || '',
+              })
+            }
+          }
+        } catch {}
       })
 
       post('ready', {
