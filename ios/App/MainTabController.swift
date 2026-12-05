@@ -38,7 +38,9 @@ final class MainTabController: UITabBarController {
             let searchTab = UISearchTab { [weak self] _ in
                 self?.makeSearchNav() ?? UIViewController()
             }
-            searchTab.automaticallyActivatesSearch = true
+            if #available(iOS 26.0, *) {
+                searchTab.automaticallyActivatesSearch = true
+            }
 
             self.tabs = [libraryTab, offlineTab, notesTab, searchTab]
         } else {
