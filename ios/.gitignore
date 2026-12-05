@@ -1,0 +1,5 @@
+Flow.xcodeproj/
+DerivedData/
+App/Info.plist
+core/.build/
+.DS_Store
