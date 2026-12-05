@@ -1,7 +1,6 @@
 import Foundation
 
-// Launch flags for the phone replica UI tests and HTML-vs-UIKit pixel comparisons.
-//   -reference          show Web/index.html in a WKWebView
+// Launch flags for simulator UI tests and deterministic visual verification.
 //   -fixture            deterministic offline library + meditations.epub fixture
 //   -state <name>       signin | library | offline | reader | toc | annotations | search | typography | settings
 //   -reset              wipe local sandbox state on boot
@@ -21,7 +20,6 @@ enum ForcedState: String {
 enum Flags {
     private static let args = ProcessInfo.processInfo.arguments
 
-    static let reference = args.contains("-reference")
     static let fixture = args.contains("-fixture")
     static let reset = args.contains("-reset")
 
@@ -32,7 +30,7 @@ enum Flags {
 }
 
 enum Fixtures {
-    static let sampleEmail = "keanu.reeves@example.com"
+    static let sampleEmail = "chendeyao000@gmail.com"
     static let sampleSyncTime = "09:41"
 
     static func sampleBooks() -> [BookRecord] {

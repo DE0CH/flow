@@ -111,6 +111,57 @@ final class AppModel: NSObject, WKScriptMessageHandler {
         books.filter { !isBookCached($0.id) }.count
     }
 
+    var cachedBookCount: Int {
+        books.filter { isBookCached($0.id) }.count
+    }
+
+    func cachedStorageLabel() -> String {
+        if Flags.fixture {
+            let bytes = books.filter { isBookCached($0.id) }.reduce(Int64(0)) { $0 + $1.size }
+            return "\(cachedBookCount) of \(books.count) · \(formattedBytes(bytes))"
+        }
+        return "\(cachedBookCount) of \(books.count) · \(formattedBytes(store.cachedStorageBytes()))"
+    }
+
+    func removeOfflineCopy(bookId: String) {
+        let pendingUploads = Set(store.snapshot().pending.filter { $0.value.needsFileUpload }.keys)
+        guard !pendingUploads.contains(bookId) else { return }
+        store.removeBookFile(for: bookId)
+        notify()
+    }
+
+    func markdownExport(for book: BookRecord) -> String {
+        var lines: [String] = ["# \(book.displayTitle)"]
+        if !book.displayAuthor.isEmpty {
+            lines.append("*\(book.displayAuthor)*")
+        }
+        lines.append("")
+        if !book.annotations.isEmpty {
+            lines.append("## Highlights & Notes")
+            lines.append("")
+            for ann in book.annotations {
+                if !ann.spine.title.isEmpty {
+                    lines.append("### \(ann.spine.title)")
+                }
+                lines.append("> \(ann.text)")
+                if let note = ann.notes, !note.isEmpty {
+                    lines.append("")
+                    lines.append(note)
+                }
+                lines.append("")
+            }
+        }
+        if !book.definitions.isEmpty {
+            lines.append("## Vocabulary")
+            lines.append("")
+            for term in book.definitions {
+                lines.append("- \(term)")
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     func isBookCached(_ id: String) -> Bool {
         if Flags.fixture { return Fixtures.cachedFixtureIds.contains(id) || store.isBookCached(id) }
         return store.isBookCached(id)

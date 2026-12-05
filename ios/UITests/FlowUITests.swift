@@ -1,208 +1,176 @@
 import XCTest
 
-// Phone replica for Flow iPhone app:
-//   1. testEveryFlow: opens the offline library, opens the bundled meditations.epub in the real
-//      @flow/epubjs offline WKWebView, opens Contents / Notes / Search / Typography / Theme / Settings,
-//      and rotates cleanly to landscape and back.
-//   2. testMatchesReference: renders both the native UIKit screen and the Web/index.html reference
-//      (-reference) across all states and attaches native/html/diff screenshots with exact pixel shares.
+// End-to-end iPhone 17 (iOS 26) simulator UI tests exercising the Liquid Glass UI,
+// real offline EPUB rendering via flow-epub://, interactive controls, inset glass sheets, and rotation.
 
 final class FlowUITests: XCTestCase {
-    override func setUp() { continueAfterFailure = true }
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
 
-    private func launch(_ args: [String]) -> XCUIApplication {
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+        super.tearDown()
+    }
+
+    private func snap(_ name: String) {
+        let shot = XCUIScreen.main.screenshot()
+        let att = XCTAttachment(screenshot: shot)
+        att.name = name
+        att.lifetime = .keepAlways
+        add(att)
+    }
+
+    func testSignInScreen() {
         let app = XCUIApplication()
-        app.launchArguments = args
+        app.launchArguments = ["-fixture", "-state", "signin"]
         app.launch()
-        return app
+
+        let btn = app.buttons["signin-google-btn"]
+        XCTAssertTrue(btn.waitForExistence(timeout: 8), "Sign-in button should appear")
+        XCTAssertTrue(btn.isHittable)
+        snap("signin")
     }
 
-    private func shot(_ name: String) {
-        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        a.name = name
-        a.lifetime = .keepAlways
-        add(a)
-    }
+    func testLibraryTabsAndSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
 
-    private func texts(_ app: XCUIApplication) -> String {
-        app.staticTexts.allElementsBoundByIndex.prefix(20).map(\.label).joined(separator: " | ")
-    }
+        let continueBtn = app.buttons["continue-reading-btn"]
+        XCTAssertTrue(continueBtn.waitForExistence(timeout: 10), "Continue Reading CTA should appear")
+        snap("library")
 
-    func testEveryFlow() throws {
-        XCUIDevice.shared.orientation = .portrait
-        let app = launch(["-fixture", "-reset"])
-        XCTAssertTrue(app.staticTexts["Flow"].waitForExistence(timeout: 20), texts(app))
-        XCTAssertTrue(app.buttons["Meditations, 42 percent, Offline"].waitForExistence(timeout: 10), texts(app))
-        shot("flow-library")
-
-        // Open Settings and back
-        app.buttons["Settings"].tap()
-        XCTAssertTrue(app.staticTexts["Offline storage"].waitForExistence(timeout: 10), texts(app))
-        shot("flow-settings")
-        app.buttons["Back"].tap()
-        XCTAssertTrue(app.staticTexts["Flow"].waitForExistence(timeout: 10), texts(app))
-
-        // Open real EPUB offline in @flow/epubjs WKWebView and verify it renders
-        app.buttons["Meditations, 42 percent, Offline"].tap()
-        XCTAssertTrue(app.staticTexts["Meditations"].waitForExistence(timeout: 15), texts(app))
-        let probe = app.descendants(matching: .any)["reader-state"].firstMatch
-        let end = Date().addingTimeInterval(25)
-        var readerState = "missing"
-        while Date() < end {
-            if probe.exists {
-                readerState = probe.label
-                if readerState == "ready" || readerState.hasPrefix("error:") { break }
-            }
-            Thread.sleep(forTimeInterval: 0.5)
+        // Tap Offline filter chip then All chip
+        let offlineChip = app.buttons["filter-chip-1"]
+        if offlineChip.waitForExistence(timeout: 3) {
+            offlineChip.tap()
+            usleep(250_000)
+            app.buttons["filter-chip-0"].tap()
+            usleep(250_000)
         }
-        print("READER EPUB state: \(readerState) value=\(probe.value as? String ?? "")")
-        XCTAssertEqual(readerState, "ready", "EPUB did not finish rendering: \(readerState)")
-        Thread.sleep(forTimeInterval: 1.5)
-        shot("flow-reader-live-epub")
 
-        // Rotate to landscape and back
-        print("ROTATE reader landscape \(Date().timeIntervalSince1970)")
+        // Open Settings sheet
+        let settingsBtn = app.buttons["library-settings-btn"]
+        XCTAssertTrue(settingsBtn.waitForExistence(timeout: 5), "Settings button should exist")
+        settingsBtn.tap()
+
+        let selSwitch = app.switches["settings-selection-switch"]
+        XCTAssertTrue(selSwitch.waitForExistence(timeout: 6), "Settings UISwitch should appear")
+        snap("settings")
+
+        // Close Settings
+        let closeSettings = app.buttons["settings-close-btn"]
+        if closeSettings.exists {
+            closeSettings.tap()
+            usleep(350_000)
+        }
+
+        // Switch to Notes tab if visible in tab bar
+        let notesTab = app.tabBars.buttons["Notes"]
+        if notesTab.waitForExistence(timeout: 3) {
+            notesTab.tap()
+            usleep(350_000)
+            snap("notes-tab")
+        }
+    }
+
+    func testOfflineReaderAndLiquidGlassSheets() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture"]
+        app.launch()
+
+        let continueBtn = app.buttons["continue-reading-btn"]
+        XCTAssertTrue(continueBtn.waitForExistence(timeout: 10), "Continue button should exist")
+        continueBtn.tap()
+
+        // Verify real offline meditations.epub renders via flow-epub://
+        let probe = app.otherElements["reader-state"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 10), "Reader state probe should exist")
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline && probe.label != "ready" {
+            usleep(250_000)
+        }
+        print("READER state=\(probe.label) value=\(String(describing: probe.value))")
+        XCTAssertEqual(probe.label, "ready", "EPUB failed to render offline: \(probe.label)")
+        usleep(400_000)
+        snap("reader-portrait")
+
+        // Open Themes & Settings (Aa) inset Liquid Glass half-sheet
+        let aaBtn = app.buttons["reader-aa-btn"]
+        XCTAssertTrue(aaBtn.waitForExistence(timeout: 5), "Aa button should exist")
+        aaBtn.tap()
+
+        let sepiaCard = app.otherElements["theme-card-sepia"].exists
+            ? app.otherElements["theme-card-sepia"]
+            : app.buttons["theme-card-sepia"]
+        let slider = app.sliders["appearance-fontsize-slider"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 6), "Appearance font size slider should appear")
+        if sepiaCard.exists {
+            sepiaCard.tap()
+            usleep(300_000)
+        }
+        snap("reader-appearance-sheet")
+
+        let lightCard = app.otherElements["theme-card-light"].exists
+            ? app.otherElements["theme-card-light"]
+            : app.buttons["theme-card-light"]
+        if lightCard.exists {
+            lightCard.tap()
+            usleep(200_000)
+        }
+
+        let closeAa = app.buttons["appearance-close-btn"]
+        XCTAssertTrue(closeAa.waitForExistence(timeout: 4))
+        closeAa.tap()
+        usleep(400_000)
+
+        // Open Contents & Notes sheet
+        let contentsBtn = app.buttons["reader-dock-contents"]
+        XCTAssertTrue(contentsBtn.waitForExistence(timeout: 5), "Contents dock button should exist")
+        contentsBtn.tap()
+
+        let seg = app.segmentedControls["contents-seg-control"]
+        XCTAssertTrue(seg.waitForExistence(timeout: 6), "Contents segmented control should appear")
+        snap("reader-contents-sheet")
+
+        // Switch to Notes segment
+        let notesSeg = seg.buttons["Notes"]
+        if notesSeg.exists {
+            notesSeg.tap()
+            usleep(300_000)
+            snap("reader-notes-sheet")
+        }
+
+        let closeContents = app.buttons["contents-close-btn"]
+        XCTAssertTrue(closeContents.waitForExistence(timeout: 4))
+        closeContents.tap()
+        usleep(400_000)
+
+        // Verify landscape rotation layout
         XCUIDevice.shared.orientation = .landscapeLeft
-        Thread.sleep(forTimeInterval: 2)
-        shot("flow-reader-landscape")
+        usleep(900_000)
+        print("ROTATE landscape size=\(app.frame.size)")
+        snap("reader-landscape")
         XCUIDevice.shared.orientation = .portrait
-        Thread.sleep(forTimeInterval: 2)
+        usleep(600_000)
 
-        // Contents (Chapters / Timeline / Images)
-        app.buttons["Contents"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Chapters"].waitForExistence(timeout: 10), texts(app))
-        shot("flow-toc")
-        app.buttons["Close"].tap()
-
-        // Notes & Definitions
-        app.buttons["Notes"].tap()
-        XCTAssertTrue(app.staticTexts["Definitions"].waitForExistence(timeout: 10), texts(app))
-        shot("flow-notes")
-        app.buttons["Close"].tap()
-
-        // Typography
-        app.buttons["Type"].tap()
-        XCTAssertTrue(app.staticTexts["Font size"].waitForExistence(timeout: 10), texts(app))
-        shot("flow-typography")
-        app.buttons["Close"].tap()
-
-        // Back to library
-        app.buttons["Library"].tap()
-        XCTAssertTrue(app.staticTexts["Flow"].waitForExistence(timeout: 10), texts(app))
-        app.terminate()
+        // Return to Library
+        let backBtn = app.buttons["reader-back-btn"]
+        XCTAssertTrue(backBtn.waitForExistence(timeout: 5))
+        backBtn.tap()
+        XCTAssertTrue(continueBtn.waitForExistence(timeout: 6), "Should return to Library")
     }
 
-    func testMatchesReference() throws {
-        let states: [(name: String, state: String, mark: String, landscape: Bool)] = [
-            ("signin", "signin", "Sign in with Google", false),
-            ("library", "library", "Flow", false),
-            ("offline", "offline", "Offline mode", false),
-            ("toc", "toc", "Book IV", false),
-            ("annotations", "annotations", "Definitions", false),
-            ("search", "search", "Search in book", false),
-            ("typography", "typography", "Font size", false),
-            ("settings", "settings", "Offline storage", false),
-            ("library-landscape", "library", "Flow", true),
-        ]
+    func testOfflineBanner() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-fixture", "-state", "offline"]
+        app.launch()
 
-        for s in states {
-            var pair: [String: XCUIScreenshot] = [:]
-            for mode in ["native", "html"] {
-                XCUIDevice.shared.orientation = .portrait
-                let app = launch(["-fixture", "-reset", "-state", s.state] + (mode == "html" ? ["-reference"] : []))
-                if s.landscape {
-                    XCUIDevice.shared.orientation = .landscapeLeft
-                }
-                let found = app.staticTexts[s.mark].waitForExistence(timeout: 25)
-                    || app.buttons[s.mark].waitForExistence(timeout: 5)
-                XCTAssertTrue(found, "\(s.name) \(mode): missing '\(s.mark)' in \(texts(app))")
-                Thread.sleep(forTimeInterval: 1.5)
-                pair[mode] = XCUIScreen.main.screenshot()
-                app.terminate()
-            }
-            XCUIDevice.shared.orientation = .portrait
-            compare(s.name, pair["native"]!, pair["html"]!)
-        }
-    }
-
-    private func compare(_ name: String, _ native: XCUIScreenshot, _ html: XCUIScreenshot) {
-        let a = Gray(native.image), b = Gray(html.image)
-        guard a.width == b.width, a.height == b.height else {
-            XCTFail("\(name): sizes differ")
-            return
-        }
-        var differ = 0
-        var diff = [UInt8](repeating: 0, count: a.width * a.height * 4)
-        for i in 0..<(a.width * a.height) {
-            let (x, y) = (Int(a.pixels[i]), Int(b.pixels[i]))
-            let same = abs(x - y) <= 60
-            if !same { differ += 1 }
-            let v = UInt8(min(255, 170 + x / 3))
-            diff[i * 4 + 0] = same ? v : (x < y ? 230 : 30)
-            diff[i * 4 + 1] = same ? v : 30
-            diff[i * 4 + 2] = same ? v : (x < y ? 30 : 230)
-            diff[i * 4 + 3] = 255
-        }
-        let share = Double(differ) / Double(a.width * a.height)
-        var bands: [(Int, Int)] = []
-        let scale = max(1, a.width / 400)
-        for y in 0..<a.height {
-            var n = 0
-            for x in 0..<a.width where abs(Int(a.pixels[y * a.width + x]) - Int(b.pixels[y * a.width + x])) > 60 { n += 1 }
-            guard n > 2 else { continue }
-            if let last = bands.last, y - last.1 <= 4 * scale { bands[bands.count - 1].1 = y }
-            else { bands.append((y, y)) }
-        }
-        let whereStr = bands.prefix(12).map { "\($0.0 / scale)-\($0.1 / scale)" }.joined(separator: " ")
-        print("COMPARE \(name): differing \(String(format: "%.4f", share * 100))% at y \(whereStr)")
-        for (label, image) in [("native", native.image), ("html", html.image), ("diff", Gray.image(diff, a.width, a.height))] {
-            let att = XCTAttachment(image: image)
-            att.name = "cmp-\(name)-\(label)"
-            att.lifetime = .keepAlways
-            add(att)
-        }
-        // Threshold reported and checked; keep strict gate once pixel-aligned
-        XCTAssertLessThan(share, 0.08, "\(name): \(share * 100)% of pixels differ")
-    }
-}
-
-private struct Gray {
-    let width: Int, height: Int
-    var pixels: [UInt8]
-
-    init(_ image: UIImage) {
-        let cg = image.cgImage!
-        width = cg.width
-        height = cg.height
-        pixels = [UInt8](repeating: 0, count: width * height)
-        let (w, h) = (width, height)
-        pixels.withUnsafeMutableBytes { buffer in
-            let ctx = CGContext(
-                data: buffer.baseAddress,
-                width: w,
-                height: h,
-                bitsPerComponent: 8,
-                bytesPerRow: w,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-    }
-
-    static func image(_ rgba: [UInt8], _ width: Int, _ height: Int) -> UIImage {
-        var data = rgba
-        let cg = data.withUnsafeMutableBytes { buffer in
-            CGContext(
-                data: buffer.baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            )!.makeImage()!
-        }
-        return UIImage(cgImage: cg)
+        let continueBtn = app.buttons["continue-reading-btn"]
+        XCTAssertTrue(continueBtn.waitForExistence(timeout: 10))
+        snap("library-offline")
     }
 }

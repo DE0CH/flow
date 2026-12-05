@@ -6,8 +6,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        Fonts.registerBundledFonts()
-        return true
+        true
     }
 
     func application(
@@ -31,11 +30,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     ) {
         guard let ws = scene as? UIWindowScene else { return }
         let w = UIWindow(windowScene: ws)
-        if Flags.reference {
-            w.rootViewController = ReferenceController()
-        } else {
-            w.rootViewController = RootController()
-        }
+        w.rootViewController = RootController()
         w.makeKeyAndVisible()
         self.window = w
         AppModel.shared.applyColorSchemePreference()
@@ -59,13 +54,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// Top-level container switching cleanly between SignIn, Library, Reader, and forced test states.
+/// Top-level container coordinating SignIn, MainTabController, Reader presentation, and Settings.
 final class RootController: UIViewController {
     private var child: UIViewController?
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .ground
+        view.backgroundColor = .systemBackground
         showInitialScreen()
     }
 
@@ -76,74 +71,126 @@ final class RootController: UIViewController {
             case .signin:
                 showSignIn()
             case .library, .offline:
-                showLibrary()
+                showMainTabs()
             case .reader:
-                showReader(book: book)
+                showReader(book: book, initialCfi: nil)
             case .toc:
-                setChild(TocController(
+                setChild(ContentsSheetController(
+                    bookId: book.id,
+                    bookTitle: book.displayTitle,
+                    toc: [
+                        TocEntry(id: "1", href: "book1.xhtml", label: "Book I — Debts and Lessons", depth: 0, expanded: true, subitems: []),
+                        TocEntry(id: "2", href: "book2.xhtml", label: "Book II — On the River Gran", depth: 0, expanded: true, subitems: []),
+                        TocEntry(id: "3", href: "book4.xhtml", label: "Book IV — The Inner Citadel", depth: 0, expanded: true, subitems: []),
+                    ],
+                    currentHref: "book4.xhtml",
+                    sectionPercents: ["book1.xhtml": 0.08, "book2.xhtml": 0.19, "book4.xhtml": 0.42],
+                    timeline: [],
+                    images: [],
+                    initialTab: .chapters,
+                    fetchImage: { _, cb in cb(nil) }
+                ))
+            case .annotations:
+                setChild(ContentsSheetController(
+                    bookId: book.id,
                     bookTitle: book.displayTitle,
                     toc: [],
                     currentHref: "",
                     sectionPercents: [:],
                     timeline: [],
                     images: [],
+                    initialTab: .notes,
                     fetchImage: { _, cb in cb(nil) }
                 ))
-            case .annotations:
-                setChild(AnnotationsController(bookId: book.id))
             case .search:
-                setChild(SearchController(initialQuery: "retreat"))
+                setChild(SearchSheetController(initialQuery: "retreat"))
             case .typography:
-                setChild(TypographyController(bookId: book.id))
+                setChild(AppearanceSheetController(bookId: book.id))
             case .settings:
-                setChild(SettingsController())
+                let nav = UINavigationController(rootViewController: SettingsController())
+                nav.navigationBar.prefersLargeTitles = true
+                setChild(nav)
             }
             return
         }
 
         if AppModel.shared.isSignedIn {
-            showLibrary()
+            showMainTabs()
             Task { @MainActor in await AppModel.shared.syncNow() }
         } else {
             showSignIn()
         }
     }
 
-    private func showSignIn() {
+    private func showSignIn(animated: Bool = false) {
         let vc = SignInController()
-        vc.onSignedIn = { [weak self] in self?.showLibrary() }
-        setChild(vc)
+        vc.onSignedIn = { [weak self] in self?.showMainTabs(animated: true) }
+        setChild(vc, animated: animated)
     }
 
-    private func showLibrary() {
-        let vc = LibraryController()
-        vc.onOpenBook = { [weak self] book in self?.showReader(book: book) }
-        vc.onOpenSettings = { [weak self] in
-            let s = SettingsController()
-            s.onSignedOut = { [weak self] in self?.showSignIn() }
-            s.modalPresentationStyle = .fullScreen
-            self?.present(s, animated: false)
+    private func showMainTabs(animated: Bool = false) {
+        let tabs = MainTabController()
+        tabs.onOpenBook = { [weak self] book, cfi in
+            self?.presentReader(book: book, initialCfi: cfi)
         }
-        setChild(vc)
-    }
-
-    private func showReader(book: BookRecord) {
-        let vc = ReaderController(book: book)
-        vc.onClose = { [weak self] in self?.showLibrary() }
-        setChild(vc)
-    }
-
-    private func setChild(_ next: UIViewController) {
-        if let prev = child {
-            prev.willMove(toParent: nil)
-            prev.view.removeFromSuperview()
-            prev.removeFromParent()
+        tabs.onOpenSettings = { [weak self] in
+            self?.presentSettings()
         }
+        setChild(tabs, animated: animated)
+    }
+
+    private func showReader(book: BookRecord, initialCfi: String?) {
+        let vc = ReaderController(book: book, initialCfi: initialCfi)
+        vc.onClose = { [weak self] in self?.showMainTabs(animated: true) }
+        setChild(vc)
+    }
+
+    private func presentReader(book: BookRecord, initialCfi: String?) {
+        let vc = ReaderController(book: book, initialCfi: initialCfi)
+        vc.modalPresentationStyle = .fullScreen
+        vc.modalTransitionStyle = .coverVertical
+        vc.onClose = { [weak vc] in
+            vc?.dismiss(animated: true)
+        }
+        present(vc, animated: true)
+    }
+
+    private func presentSettings() {
+        let settings = SettingsController()
+        settings.onSignedOut = { [weak self] in
+            self?.showSignIn(animated: true)
+        }
+        let nav = UINavigationController(rootViewController: settings)
+        nav.navigationBar.prefersLargeTitles = true
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
+    }
+
+    private func setChild(_ next: UIViewController, animated: Bool = false) {
+        let prev = child
         addChild(next)
         next.view.frame = view.bounds
         next.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(next.view)
-        next.didMove(toParent: self)
+        if animated, let prev {
+            next.view.alpha = 0
+            view.addSubview(next.view)
+            UIView.animate(withDuration: 0.25, animations: {
+                next.view.alpha = 1
+            }, completion: { _ in
+                prev.willMove(toParent: nil)
+                prev.view.removeFromSuperview()
+                prev.removeFromParent()
+                next.didMove(toParent: self)
+            })
+        } else {
+            if let prev {
+                prev.willMove(toParent: nil)
+                prev.view.removeFromSuperview()
+                prev.removeFromParent()
+            }
+            view.addSubview(next.view)
+            next.didMove(toParent: self)
+        }
         child = next
     }
 }

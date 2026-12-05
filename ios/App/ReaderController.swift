@@ -1,9 +1,9 @@
 import UIKit
 import WebKit
 
-// Native UIKit EPUB Reader screen hosting the offline bundled @flow/epubjs WKWebView
-// with toggleable top/bottom Swiss chrome bars, floating TextSelectionMenu (Copy/Search/Note/Define/4 colors),
-// return-to-previous-location banner, image viewer, and full viewlet panels (Contents/Notes/Search/Type/Theme).
+// Native iOS 26 Liquid Glass EPUB Reader hosting the offline bundled @flow/epubjs WKWebView
+// underneath floating translucent Liquid Glass top/bottom HUD capsules, interactive UISlider scrubber,
+// dark refractive text selection pill, return-to-previous-location pill, and inset Liquid Glass sheets.
 
 struct TocEntry {
     let id: String
@@ -45,9 +45,12 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     var onClose: (() -> Void)?
 
     private var book: BookRecord
+    private let initialCfi: String?
     private var webView: WKWebView!
     private var bridgeReady = false
     private var chromeVisible = true
+    private var isScrubbing = false
+    private var lastScrubbedChapter: String = ""
 
     private var tocItems: [TocEntry] = []
     private var bookImages: [BookImageItem] = []
@@ -59,40 +62,38 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     private var activeSelection: TextSelectionInfo?
     private var imageCompletions: [String: (UIImage?) -> Void] = [:]
 
-    // Top chrome (52pt)
-    private let topSafeFill = Box(.panel)
-    private let topBar = UIView()
-    private let backBtn = IconButton(Icon.back, iconSize: 20, label: "Library", ruleOnRight: true)
-    private let titleLabel = Label("", size: 15, weight: 600, color: .ink, lineHeight: 22)
-    private let searchTopBtn = IconButton(Icon.search, iconSize: 18, label: "Search")
-    private let typoTopBtn = BarTextButton("Aa", size: 14, weight: 700, showLeftRule: true, numeric: true)
-    private let tocTopBtn = IconButton(Icon.toc, iconSize: 18, label: "Contents")
-    private let topRule = Box(.rule)
+    // Top floating Liquid Glass HUD
+    private let topHud = UIView()
+    private let backBtn = Glass.circleIconButton(systemImage: "chevron.left", accessibilityLabel: "Library", pointSize: 16, weight: .semibold)
+    private let titlePill = Glass.surface(cornerRadius: 21, interactive: true)
+    private let titleLabel = UILabel()
+    private let chapterSubLabel = UILabel()
+    private let rightGlassGroup = Glass.container()
+    private let searchTopBtn = Glass.circleIconButton(systemImage: "magnifyingglass", accessibilityLabel: "Search", pointSize: 15, weight: .semibold)
+    private let aaTopBtn = Glass.button(title: "Aa", prominent: false, cornerStyle: .capsule, pointSize: 14, weight: .bold)
 
-    // Return-to-previous-location banner
-    private let returnBar = UIControl()
-    private let returnLabel = Label("Back to previous position", size: 13, weight: 600, color: .panel, lineHeight: 18)
-    private let returnDismissBtn = BarTextButton("×", size: 16, weight: 600, showLeftRule: false)
+    // Floating return-to-previous-location Liquid Glass pill
+    private let returnPill = Glass.surface(cornerRadius: 20, interactive: true)
+    private let returnBtn = UIButton(type: .system)
+    private let returnDismissBtn = UIButton(type: .system)
 
-    // Bottom chrome (3pt track + 36pt status + 48pt 5-tab strip)
-    private let bottomWrap = UIView()
-    private let bottomSafeFill = Box(.panel)
-    private let progressTrack = Box(.rule)
-    private let progressFill = Box(.ink)
-    private let chapterLabel = Label("", size: 13, weight: 400, color: .muted, lineHeight: 18)
-    private let pctLabel = Label("0%", size: 13, weight: 400, color: .muted, lineHeight: 18, numeric: true)
-    private let statusRule = Box(.rule)
-    private var toolButtons: [BarTextButton] = []
+    // Bottom floating Liquid Glass Reader Dock
+    private let bottomDock = Glass.surface(cornerRadius: 28, interactive: true)
+    private let scrubChapterLabel = UILabel()
+    private let scrubPctLabel = UILabel()
+    private let scrubber = UISlider()
+    private var dockButtons: [DockActionButton] = []
 
-    // Floating square selection menu
-    private let selectionMenu = SelectionPopoverView()
+    // Floating dark refractive selection popover
+    private let selectionMenu = SelectionPillView()
+    private weak var activeSearchController: SearchSheetController?
 
-    // Fixture static reader preview (only when launched with -fixture -state reader for pixel comparison)
-    private var fixtureReaderView: FixtureReaderPreview?
+    // Accessibility probe for simulator UI test verification
     private let stateProbe = UIView()
 
-    init(book: BookRecord) {
+    init(book: BookRecord, initialCfi: String? = nil) {
         self.book = book
+        self.initialCfi = initialCfi
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -100,115 +101,47 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .panel
+        applyReaderBackground()
 
-        let cfg = WKWebViewConfiguration()
-        cfg.setURLSchemeHandler(EpubSchemeHandler(store: AppModel.shared.store), forURLScheme: EpubSchemeHandler.scheme)
-        cfg.userContentController.add(self, name: "flow")
-        webView = WKWebView(frame: .zero, configuration: cfg)
-        webView.navigationDelegate = self
-        webView.isOpaque = false
-        webView.backgroundColor = .panel
-        webView.scrollView.isScrollEnabled = false
-        view.addSubview(webView)
+        setupWebView()
+        setupTopHUD()
+        setupReturnPill()
+        setupBottomDock()
+        setupSelectionMenu()
+        setupProbe()
 
-        if Flags.fixture && Flags.forcedState == .reader {
-            let preview = FixtureReaderPreview()
-            view.addSubview(preview)
-            fixtureReaderView = preview
-            webView.isHidden = true
-        }
+        updateProgressViews(
+            chapter: book.annotations.first?.spine.title ?? book.displayTitle,
+            percent: book.progressPercent
+        )
 
-        view.addSubview(topSafeFill)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(modelDidChange),
+            name: .flowModelDidChange,
+            object: nil
+        )
 
-        // Top bar
-        topBar.backgroundColor = .panel
-        titleLabel.text = book.displayTitle
-        topBar.addSubview(backBtn)
-        topBar.addSubview(titleLabel)
-        topBar.addSubview(searchTopBtn)
-        topBar.addSubview(typoTopBtn)
-        topBar.addSubview(tocTopBtn)
-        topBar.addSubview(topRule)
-        view.addSubview(topBar)
-
-        backBtn.onTap = { [weak self] in self?.onClose?() }
-        searchTopBtn.onTap = { [weak self] in self?.openSearch() }
-        typoTopBtn.onTap = { [weak self] in self?.openTypography() }
-        tocTopBtn.onTap = { [weak self] in self?.openToc() }
-
-        // Return banner
-        returnBar.backgroundColor = .ink
-        returnBar.isHidden = true
-        returnBar.addTarget(self, action: #selector(jumpToReturnLocation), for: .touchUpInside)
-        returnDismissBtn.filled = true
-        returnDismissBtn.onTap = { [weak self] in
-            self?.returnCfi = nil
-            self?.returnBar.isHidden = true
-        }
-        returnBar.addSubview(returnLabel)
-        returnBar.addSubview(returnDismissBtn)
-        view.addSubview(returnBar)
-
-        // Bottom chrome
-        bottomWrap.backgroundColor = .panel
-        bottomWrap.addSubview(progressTrack)
-        bottomWrap.addSubview(progressFill)
-        bottomWrap.addSubview(chapterLabel)
-        pctLabel.rightAligned = true
-        bottomWrap.addSubview(pctLabel)
-        bottomWrap.addSubview(statusRule)
-
-        let toolNames = ["Contents", "Notes", "Search", "Type", "Theme"]
-        for (idx, name) in toolNames.enumerated() {
-            let btn = BarTextButton(name, size: 13, weight: 600, showLeftRule: idx > 0)
-            btn.onTap = { [weak self] in self?.handleToolTap(idx) }
-            toolButtons.append(btn)
-            bottomWrap.addSubview(btn)
-        }
-        view.addSubview(bottomWrap)
-        view.addSubview(bottomSafeFill)
-
-        // Selection popover
-        selectionMenu.isHidden = true
-        selectionMenu.onCopy = { [weak self] in self?.copySelection() }
-        selectionMenu.onSearch = { [weak self] in self?.searchSelection() }
-        selectionMenu.onNote = { [weak self] in self?.openNoteEditorForSelection() }
-        selectionMenu.onDefine = { [weak self] in self?.toggleDefineSelection() }
-        selectionMenu.onColor = { [weak self] color in self?.highlightSelection(color: color) }
-        view.addSubview(selectionMenu)
-
-        updateProgressViews(chapter: book.annotations.first?.spine.title ?? "Book IV", percent: book.progressPercent)
-
-        stateProbe.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-        stateProbe.isAccessibilityElement = true
-        stateProbe.accessibilityIdentifier = "reader-state"
-        stateProbe.accessibilityLabel = "loading"
-        view.addSubview(stateProbe)
-
-        NotificationCenter.default.addObserver(self, selector: #selector(modelDidChange), name: .flowModelDidChange, object: nil)
-
-        if fixtureReaderView == nil {
-            webView.load(URLRequest(url: URL(string: "\(EpubSchemeHandler.scheme)://app/reader.html")!))
-        }
+        webView.load(URLRequest(url: URL(string: "\(EpubSchemeHandler.scheme)://app/reader.html")!))
     }
 
     deinit {
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "flow")
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        layoutAll(in: view.bounds.size)
+    override var prefersStatusBarHidden: Bool {
+        !chromeVisible
+    }
+
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
+        .fade
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { _ in
-            self.layoutAll(in: size)
-        }, completion: { _ in
+        coordinator.animate(alongsideTransition: nil) { _ in
             self.evalJS("window.FlowBridge && window.FlowBridge.resize();")
-        })
+        }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -216,69 +149,331 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
         if bridgeReady { pushTypographyAndThemeToWeb() }
     }
 
-    private func layoutAll(in size: CGSize) {
-        let safe = view.safeAreaInsets
-        let x0 = safe.left
-        let w = size.width - safe.left - safe.right
+    // MARK: - View Setup
 
-        topSafeFill.frame = CGRect(x: 0, y: 0, width: size.width, height: safe.top)
-        topSafeFill.isHidden = !chromeVisible
-        topBar.isHidden = !chromeVisible
-        bottomWrap.isHidden = !chromeVisible
-        bottomSafeFill.isHidden = !chromeVisible
+    private func setupWebView() {
+        let cfg = WKWebViewConfiguration()
+        cfg.setURLSchemeHandler(EpubSchemeHandler(store: AppModel.shared.store), forURLScheme: EpubSchemeHandler.scheme)
+        cfg.userContentController.add(self, name: "flow")
+        webView = WKWebView(frame: .zero, configuration: cfg)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.navigationDelegate = self
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        view.addSubview(webView)
 
-        let topY = safe.top
-        topBar.frame = CGRect(x: 0, y: topY, width: size.width, height: 52)
-        let btnW: CGFloat = 48
-        backBtn.frame = CGRect(x: x0, y: 0, width: btnW, height: 51)
-        tocTopBtn.frame = CGRect(x: x0 + w - btnW, y: 0, width: btnW, height: 51)
-        typoTopBtn.frame = CGRect(x: x0 + w - btnW * 2, y: 0, width: btnW, height: 51)
-        searchTopBtn.frame = CGRect(x: x0 + w - btnW * 3, y: 0, width: btnW, height: 51)
-        titleLabel.frame = CGRect(x: x0 + btnW + 12, y: 15, width: max(0, w - btnW * 4 - 24), height: 22)
-        topRule.frame = CGRect(x: 0, y: 51, width: size.width, height: 1)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+        ])
+    }
 
-        let bottomH: CGFloat = 3 + 36 + 48
-        let bottomY = size.height - safe.bottom - bottomH
-        bottomWrap.frame = CGRect(x: 0, y: bottomY, width: size.width, height: bottomH)
-        bottomSafeFill.frame = CGRect(x: 0, y: size.height - safe.bottom, width: size.width, height: safe.bottom)
+    private func setupTopHUD() {
+        topHud.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topHud)
 
-        progressTrack.frame = CGRect(x: 0, y: 0, width: size.width, height: 3)
-        progressFill.frame = CGRect(x: 0, y: 0, width: (size.width * CGFloat(book.progressPercent) / 100).rounded(), height: 3)
+        backBtn.translatesAutoresizingMaskIntoConstraints = false
+        backBtn.accessibilityIdentifier = "reader-back-btn"
+        backBtn.addAction(UIAction { [weak self] _ in
+            self?.onClose?()
+        }, for: .touchUpInside)
+        topHud.addSubview(backBtn)
 
-        let pctW = pctLabel.naturalWidth + 6
-        pctLabel.frame = CGRect(x: x0 + w - 16 - pctW, y: 3 + 9, width: pctW, height: 18)
-        chapterLabel.frame = CGRect(x: x0 + 16, y: 3 + 9, width: max(0, w - 32 - pctW - 8), height: 18)
-        statusRule.frame = CGRect(x: 0, y: 3 + 35, width: size.width, height: 1)
+        // Centered floating glass title capsule (tap to open Contents)
+        titlePill.translatesAutoresizingMaskIntoConstraints = false
+        titlePill.accessibilityIdentifier = "reader-title-pill"
+        let titleTap = UITapGestureRecognizer(target: self, action: #selector(openContentsFromTitle))
+        titlePill.addGestureRecognizer(titleTap)
+        topHud.addSubview(titlePill)
 
-        var tx = x0
-        for (i, btn) in toolButtons.enumerated() {
-            let tw = (i == toolButtons.count - 1) ? (x0 + w - tx) : (w / CGFloat(toolButtons.count)).rounded()
-            btn.frame = CGRect(x: tx, y: 3 + 36, width: tw, height: 48)
-            tx += tw
+        let titleStack = UIStackView(arrangedSubviews: [titleLabel, chapterSubLabel])
+        titleStack.translatesAutoresizingMaskIntoConstraints = false
+        titleStack.axis = .vertical
+        titleStack.alignment = .center
+        titleStack.spacing = 1
+        titleLabel.text = book.displayTitle
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        titleLabel.textColor = .label
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        chapterSubLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+        chapterSubLabel.textColor = .secondaryLabel
+        chapterSubLabel.lineBreakMode = .byTruncatingTail
+        chapterSubLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titlePill.contentView.addSubview(titleStack)
+
+        // Grouped right Liquid Glass controls (Search + Aa)
+        rightGlassGroup.translatesAutoresizingMaskIntoConstraints = false
+        topHud.addSubview(rightGlassGroup)
+
+        let rightStack = UIStackView(arrangedSubviews: [searchTopBtn, aaTopBtn])
+        rightStack.translatesAutoresizingMaskIntoConstraints = false
+        rightStack.axis = .horizontal
+        rightStack.spacing = 8
+        rightGlassGroup.contentView.addSubview(rightStack)
+
+        searchTopBtn.accessibilityIdentifier = "reader-search-btn"
+        searchTopBtn.addAction(UIAction { [weak self] _ in self?.openSearch() }, for: .touchUpInside)
+        aaTopBtn.accessibilityIdentifier = "reader-aa-btn"
+        aaTopBtn.accessibilityLabel = "Themes and Typography"
+        aaTopBtn.addAction(UIAction { [weak self] _ in self?.openAppearance() }, for: .touchUpInside)
+
+        NSLayoutConstraint.activate([
+            topHud.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            topHud.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+            topHud.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            topHud.heightAnchor.constraint(equalToConstant: 44),
+
+            backBtn.leadingAnchor.constraint(equalTo: topHud.leadingAnchor),
+            backBtn.centerYAnchor.constraint(equalTo: topHud.centerYAnchor),
+            backBtn.widthAnchor.constraint(equalToConstant: 42),
+            backBtn.heightAnchor.constraint(equalToConstant: 42),
+
+            rightGlassGroup.trailingAnchor.constraint(equalTo: topHud.trailingAnchor),
+            rightGlassGroup.centerYAnchor.constraint(equalTo: topHud.centerYAnchor),
+
+            rightStack.topAnchor.constraint(equalTo: rightGlassGroup.contentView.topAnchor),
+            rightStack.bottomAnchor.constraint(equalTo: rightGlassGroup.contentView.bottomAnchor),
+            rightStack.leadingAnchor.constraint(equalTo: rightGlassGroup.contentView.leadingAnchor),
+            rightStack.trailingAnchor.constraint(equalTo: rightGlassGroup.contentView.trailingAnchor),
+
+            searchTopBtn.widthAnchor.constraint(equalToConstant: 42),
+            searchTopBtn.heightAnchor.constraint(equalToConstant: 42),
+            aaTopBtn.heightAnchor.constraint(equalToConstant: 42),
+            aaTopBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 46),
+
+            titlePill.centerYAnchor.constraint(equalTo: topHud.centerYAnchor),
+            titlePill.leadingAnchor.constraint(greaterThanOrEqualTo: backBtn.trailingAnchor, constant: 10),
+            titlePill.trailingAnchor.constraint(lessThanOrEqualTo: rightGlassGroup.leadingAnchor, constant: -10),
+            titlePill.centerXAnchor.constraint(equalTo: topHud.centerXAnchor).withPriority(.defaultHigh),
+            titlePill.heightAnchor.constraint(equalToConstant: 42),
+
+            titleStack.leadingAnchor.constraint(equalTo: titlePill.contentView.leadingAnchor, constant: 14),
+            titleStack.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: -14),
+            titleStack.centerYAnchor.constraint(equalTo: titlePill.contentView.centerYAnchor),
+        ])
+    }
+
+    private func setupReturnPill() {
+        returnPill.translatesAutoresizingMaskIntoConstraints = false
+        returnPill.isHidden = true
+        returnPill.alpha = 0
+        view.addSubview(returnPill)
+
+        var btnCfg = UIButton.Configuration.plain()
+        btnCfg.image = UIImage(systemName: "arrow.uturn.backward", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        btnCfg.imagePadding = 6
+        btnCfg.baseForegroundColor = .systemBlue
+        btnCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 6)
+        returnBtn.configuration = btnCfg
+        returnBtn.translatesAutoresizingMaskIntoConstraints = false
+        returnBtn.addAction(UIAction { [weak self] _ in
+            Haptics.light()
+            self?.jumpToReturnLocation()
+        }, for: .touchUpInside)
+
+        var xCfg = UIButton.Configuration.plain()
+        xCfg.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        xCfg.baseForegroundColor = .secondaryLabel
+        xCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 6, bottom: 8, trailing: 12)
+        returnDismissBtn.configuration = xCfg
+        returnDismissBtn.translatesAutoresizingMaskIntoConstraints = false
+        returnDismissBtn.addAction(UIAction { [weak self] _ in
+            Haptics.light()
+            self?.hideReturnPill()
+        }, for: .touchUpInside)
+
+        let row = UIStackView(arrangedSubviews: [returnBtn, returnDismissBtn])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.alignment = .center
+        returnPill.contentView.addSubview(row)
+
+        NSLayoutConstraint.activate([
+            returnPill.topAnchor.constraint(equalTo: topHud.bottomAnchor, constant: 10),
+            returnPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            returnPill.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            returnPill.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+
+            row.topAnchor.constraint(equalTo: returnPill.contentView.topAnchor),
+            row.bottomAnchor.constraint(equalTo: returnPill.contentView.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: returnPill.contentView.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: returnPill.contentView.trailingAnchor),
+        ])
+    }
+
+    private func setupBottomDock() {
+        bottomDock.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomDock)
+
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 6
+        bottomDock.contentView.addSubview(stack)
+
+        // Chapter + Percentage meta row
+        let metaRow = UIStackView(arrangedSubviews: [scrubChapterLabel, scrubPctLabel])
+        metaRow.axis = .horizontal
+        metaRow.alignment = .center
+        metaRow.spacing = 8
+
+        scrubChapterLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        scrubChapterLabel.textColor = .secondaryLabel
+        scrubChapterLabel.lineBreakMode = .byTruncatingTail
+        scrubChapterLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        scrubPctLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        scrubPctLabel.textColor = .secondaryLabel
+        scrubPctLabel.textAlignment = .right
+        scrubPctLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        // Volumetric iOS 26 UISlider scrubber
+        scrubber.minimumValue = 0
+        scrubber.maximumValue = 100
+        scrubber.isContinuous = true
+        scrubber.accessibilityIdentifier = "reader-scrubber"
+        scrubber.addTarget(self, action: #selector(scrubberChanged), for: .valueChanged)
+        scrubber.addTarget(self, action: #selector(scrubberEnded), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+
+        // 4 dock action buttons
+        let actionsRow = UIStackView()
+        actionsRow.axis = .horizontal
+        actionsRow.distribution = .fillEqually
+        actionsRow.spacing = 4
+
+        let specs: [(String, String, String, () -> Void)] = [
+            ("Contents", "list.bullet", "reader-dock-contents", { [weak self] in self?.openContents(tab: .chapters) }),
+            ("Notes", "highlighter", "reader-dock-notes", { [weak self] in self?.openContents(tab: .notes) }),
+            ("Themes", "textformat.size", "reader-dock-themes", { [weak self] in self?.openAppearance() }),
+            ("Search", "magnifyingglass", "reader-dock-search", { [weak self] in self?.openSearch() }),
+        ]
+        for (title, sym, aid, handler) in specs {
+            let btn = DockActionButton(title: title, systemImage: sym)
+            btn.accessibilityIdentifier = aid
+            btn.addAction(UIAction { _ in
+                Haptics.light()
+                handler()
+            }, for: .touchUpInside)
+            dockButtons.append(btn)
+            actionsRow.addArrangedSubview(btn)
         }
 
-        let contentTop = chromeVisible ? (topY + 52) : safe.top
-        let contentBottom = chromeVisible ? bottomY : (size.height - safe.bottom)
-        let readerFrame = CGRect(x: x0, y: contentTop, width: w, height: max(0, contentBottom - contentTop))
-        webView.frame = readerFrame
-        fixtureReaderView?.frame = readerFrame
+        stack.addArrangedSubview(metaRow)
+        stack.addArrangedSubview(scrubber)
+        stack.addArrangedSubview(actionsRow)
 
-        if !returnBar.isHidden {
-            returnBar.frame = CGRect(x: x0 + 16, y: contentTop + 8, width: w - 32, height: 36)
-            returnDismissBtn.frame = CGRect(x: returnBar.bounds.width - 36, y: 0, width: 36, height: 36)
-            returnLabel.frame = CGRect(x: 12, y: 9, width: returnBar.bounds.width - 52, height: 18)
+        NSLayoutConstraint.activate([
+            bottomDock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+            bottomDock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+            bottomDock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+
+            stack.topAnchor.constraint(equalTo: bottomDock.contentView.topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: bottomDock.contentView.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: bottomDock.contentView.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: bottomDock.contentView.bottomAnchor, constant: -10),
+        ])
+    }
+
+    private func setupSelectionMenu() {
+        selectionMenu.isHidden = true
+        selectionMenu.alpha = 0
+        selectionMenu.onCopy = { [weak self] in self?.copySelection() }
+        selectionMenu.onNote = { [weak self] in self?.openNoteEditorForSelection() }
+        selectionMenu.onDefine = { [weak self] in self?.toggleDefineSelection() }
+        selectionMenu.onSearch = { [weak self] in self?.searchSelection() }
+        selectionMenu.onColor = { [weak self] color in self?.highlightSelection(color: color) }
+        view.addSubview(selectionMenu)
+    }
+
+    private func setupProbe() {
+        stateProbe.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        stateProbe.isAccessibilityElement = true
+        stateProbe.accessibilityIdentifier = "reader-state"
+        stateProbe.accessibilityLabel = "loading"
+        view.addSubview(stateProbe)
+    }
+
+    // MARK: - HUD Animations
+
+    private func setChromeVisible(_ visible: Bool, animated: Bool = true) {
+        chromeVisible = visible
+        let apply = {
+            self.topHud.alpha = visible ? 1 : 0
+            self.topHud.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: -18)
+            self.bottomDock.alpha = visible ? 1 : 0
+            self.bottomDock.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 24)
+            self.setNeedsStatusBarAppearanceUpdate()
         }
-
-        if !selectionMenu.isHidden, let sel = activeSelection {
-            let mw = min(w - 32, 300)
-            let mh: CGFloat = 82
-            let mx = max(x0 + 16, min(x0 + w - 16 - mw, readerFrame.minX + sel.rect.midX - mw / 2))
-            let aboveY = readerFrame.minY + sel.rect.minY - mh - 10
-            let belowY = readerFrame.minY + sel.rect.maxY + 10
-            let my = (aboveY >= contentTop + 8) ? aboveY : min(contentBottom - mh - 8, belowY)
-            selectionMenu.frame = CGRect(x: mx.rounded(), y: my.rounded(), width: mw, height: mh)
+        topHud.isUserInteractionEnabled = visible
+        bottomDock.isUserInteractionEnabled = visible
+        if animated {
+            UIView.animate(withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) {
+                apply()
+            }
+        } else {
+            apply()
         }
     }
+
+    // MARK: - Scrubber
+
+    @objc private func scrubberChanged() {
+        isScrubbing = true
+        let pct = Int(scrubber.value.rounded())
+        scrubPctLabel.text = "\(pct)%"
+        let frac = Double(scrubber.value) / 100.0
+        if let match = nearestSection(for: frac) {
+            let label = tocLabel(forHref: match.href) ?? currentChapterTitle
+            scrubChapterLabel.text = label
+            if label != lastScrubbedChapter {
+                lastScrubbedChapter = label
+                Haptics.selection()
+            }
+        }
+    }
+
+    @objc private func scrubberEnded() {
+        defer { isScrubbing = false }
+        let frac = Double(scrubber.value) / 100.0
+        if let match = nearestSection(for: frac) {
+            Haptics.light()
+            jumpTo(target: match.href)
+        }
+    }
+
+    private func nearestSection(for frac: Double) -> (href: String, pct: Double)? {
+        let sorted = sectionPercents.sorted { $0.value < $1.value }
+        guard !sorted.isEmpty else { return nil }
+        var chosen = sorted[0]
+        for entry in sorted {
+            if entry.value <= frac + 0.005 {
+                chosen = entry
+            } else {
+                break
+            }
+        }
+        return (chosen.key, chosen.value)
+    }
+
+    private func tocLabel(forHref href: String) -> String? {
+        func search(_ items: [TocEntry]) -> String? {
+            for item in items {
+                let base = item.href.split(separator: "#").first.map(String.init) ?? item.href
+                if !base.isEmpty && (href.hasSuffix(base) || base.hasSuffix(href)) {
+                    return item.label
+                }
+                if let nested = search(item.subitems) { return nested }
+            }
+            return nil
+        }
+        return search(tocItems)
+    }
+
+    // MARK: - Model Updates
 
     @objc private func modelDidChange() {
         if let updated = AppModel.shared.books.first(where: { $0.id == book.id }) {
@@ -301,10 +496,10 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
         let g = AppModel.shared.settings.typography
         let b = book.configuration?.typography
         return TypographyConfiguration(
-            fontSize: b?.fontSize ?? g.fontSize,
+            fontSize: b?.fontSize ?? g.fontSize ?? "18px",
             fontWeight: b?.fontWeight ?? g.fontWeight,
-            fontFamily: b?.fontFamily ?? g.fontFamily,
-            lineHeight: b?.lineHeight ?? g.lineHeight,
+            fontFamily: b?.fontFamily ?? g.fontFamily ?? "Georgia",
+            lineHeight: b?.lineHeight ?? g.lineHeight ?? 1.6,
             textAlign: b?.textAlign ?? g.textAlign,
             spread: b?.spread ?? g.spread ?? "none",
             zoom: b?.zoom ?? g.zoom
@@ -312,17 +507,16 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     }
 
     private func currentThemeDict() -> [String: Any] {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let bgIdx = AppModel.shared.settings.theme?.background ?? 0
-        switch bgIdx {
-        case 1: return ["dark": false, "bg": "#f6f1e7", "fg": "#1e1a15"] // Warm paper
-        case 2: return ["dark": true, "bg": "#1a1d20", "fg": "#e8eaec"]  // Dark
-        case 3: return ["dark": true, "bg": "#000000", "fg": "#d8dce0"]  // OLED black
-        default:
-            return dark
-                ? ["dark": true, "bg": "#1a1d20", "fg": "#e8eaec"]
-                : ["dark": false, "bg": "#ffffff", "fg": "#14171a"]
-        }
+        let idx = AppModel.shared.settings.theme?.background ?? 0
+        let theme = ReaderTheme(rawValue: idx) ?? .light
+        return theme.resolved(for: traitCollection)
+    }
+
+    private func applyReaderBackground() {
+        let bgHex = (currentThemeDict()["bg"] as? String) ?? "#fcfbf8"
+        let bg = UIColor.fromHex(bgHex)
+        view.backgroundColor = bg
+        webView?.backgroundColor = bg
     }
 
     private func customFontsArray() -> [[String: String]] {
@@ -367,6 +561,7 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     }
 
     private func loadCurrentBookInWeb() {
+        applyReaderBackground()
         var opts: [String: Any] = [
             "url": "\(EpubSchemeHandler.scheme)://book/\(book.id).epub",
             "typography": typographyDict(effectiveTypography()),
@@ -375,19 +570,17 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
             "annotations": annotationsJSON(),
             "enableSelectionMenu": AppModel.shared.settings.enableTextSelectionMenu,
         ]
-        if let cfi = book.cfi, !cfi.isEmpty {
+        if let cfi = initialCfi ?? book.cfi, !cfi.isEmpty {
             opts["cfi"] = cfi
         }
         evalJS("window.FlowBridge && window.FlowBridge.loadBook(\(jsonString(opts)));")
     }
 
     func pushTypographyAndThemeToWeb() {
+        applyReaderBackground()
         let typo = jsonString(typographyDict(effectiveTypography()))
         let theme = jsonString(currentThemeDict())
         let fonts = jsonString(customFontsArray())
-        let bgHex = (currentThemeDict()["bg"] as? String) ?? "#ffffff"
-        view.backgroundColor = UIColor.fromHex(bgHex)
-        webView.backgroundColor = UIColor.fromHex(bgHex)
         evalJS("window.FlowBridge && window.FlowBridge.applyTypography(\(typo), \(theme), \(fonts));")
     }
 
@@ -451,12 +644,14 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
             }
             let zone = (body["zone"] as? String) ?? "center"
             if zone == "left" {
+                Haptics.light()
                 evalJS("window.FlowBridge.prev();")
             } else if zone == "right" {
+                Haptics.light()
                 evalJS("window.FlowBridge.next();")
             } else {
-                chromeVisible.toggle()
-                layoutAll(in: view.bounds.size)
+                Haptics.light()
+                setChromeVisible(!chromeVisible)
             }
 
         case "selection":
@@ -480,13 +675,13 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
                 existingAnnotation: existing
             )
             selectionMenu.setDefined(isDef)
-            selectionMenu.isHidden = false
-            layoutAll(in: view.bounds.size)
+            presentSelectionMenu(near: rect)
 
         case "annotationTap":
             guard let raw = body["annotation"] as? [String: Any],
                   let cfi = raw["cfi"] as? String,
                   let ann = book.annotations.first(where: { $0.cfi == cfi }) else { return }
+            Haptics.light()
             let r = (body["rect"] as? [String: Any]) ?? [:]
             let rect = CGRect(
                 x: (r["x"] as? Double) ?? 40,
@@ -550,28 +745,51 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     }
 
     private func updateProgressViews(chapter: String, percent: Int) {
-        chapterLabel.text = chapter
-        pctLabel.text = "\(percent)%"
-        let safe = view.safeAreaInsets
-        let x0 = safe.left
-        let w = view.bounds.width - safe.left - safe.right
-        let pctW = pctLabel.naturalWidth + 6
-        pctLabel.frame = CGRect(x: x0 + w - 16 - pctW, y: 3 + 9, width: pctW, height: 18)
-        chapterLabel.frame = CGRect(x: x0 + 16, y: 3 + 9, width: max(0, w - 32 - pctW - 8), height: 18)
-        progressFill.frame = CGRect(x: 0, y: 0, width: (view.bounds.width * CGFloat(percent) / 100).rounded(), height: 3)
+        chapterSubLabel.text = chapter
+        if !isScrubbing {
+            scrubChapterLabel.text = chapter
+            scrubPctLabel.text = "\(percent)%"
+            scrubber.value = Float(percent)
+        }
     }
 
-    // MARK: - Selection Actions
+    // MARK: - Floating Selection Pill
+
+    private func presentSelectionMenu(near rect: CGRect) {
+        let mw = min(view.bounds.width - 32, 290)
+        let mh: CGFloat = 94
+        let webFrame = webView.frame
+        let safe = view.safeAreaInsets
+        let mx = max(safe.left + 16, min(view.bounds.width - safe.right - 16 - mw, webFrame.minX + rect.midX - mw / 2))
+        let aboveY = webFrame.minY + rect.minY - mh - 12
+        let belowY = webFrame.minY + rect.maxY + 12
+        let minTop = safe.top + 60
+        let maxBottom = view.bounds.height - safe.bottom - 140 - mh
+        let my = (aboveY >= minTop) ? aboveY : min(maxBottom, belowY)
+
+        selectionMenu.frame = CGRect(x: mx.rounded(), y: my.rounded(), width: mw, height: mh)
+        selectionMenu.isHidden = false
+        selectionMenu.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        UIView.animate(withDuration: 0.2, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.4) {
+            self.selectionMenu.alpha = 1
+            self.selectionMenu.transform = .identity
+        }
+    }
 
     private func dismissSelectionMenu() {
-        selectionMenu.isHidden = true
         activeSelection = nil
         evalJS("window.FlowBridge && window.FlowBridge.clearSelection();")
+        UIView.animate(withDuration: 0.14, animations: {
+            self.selectionMenu.alpha = 0
+        }, completion: { _ in
+            self.selectionMenu.isHidden = true
+        })
     }
 
     private func copySelection() {
         if let text = activeSelection?.text {
             UIPasteboard.general.string = text
+            Haptics.success()
         }
         dismissSelectionMenu()
     }
@@ -584,6 +802,7 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
 
     private func toggleDefineSelection() {
         guard let sel = activeSelection else { return }
+        Haptics.success()
         if book.definitions.contains(where: { $0.lowercased() == sel.text.lowercased() }) {
             AppModel.shared.removeDefinition(bookId: book.id, term: sel.text)
         } else {
@@ -594,6 +813,7 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
 
     private func highlightSelection(color: AnnotationColor, notes: String? = nil) {
         guard let sel = activeSelection else { return }
+        Haptics.success()
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let ann = Annotation(
             id: sel.existingAnnotation?.id ?? UUID().uuidString.lowercased(),
@@ -613,7 +833,7 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
 
     private func openNoteEditorForSelection() {
         guard let sel = activeSelection else { return }
-        let alert = UIAlertController(title: "Highlight note", message: sel.text, preferredStyle: .alert)
+        let alert = UIAlertController(title: "Highlight Note", message: sel.text, preferredStyle: .alert)
         alert.addTextField { tf in
             tf.placeholder = "Add a note"
             tf.text = sel.existingAnnotation?.notes
@@ -623,8 +843,9 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
             self?.highlightSelection(color: sel.existingAnnotation?.color ?? .yellow, notes: (note?.isEmpty == false) ? note : nil)
         })
         if sel.existingAnnotation != nil {
-            alert.addAction(UIAlertAction(title: "Delete highlight", style: .destructive) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: "Delete Highlight", style: .destructive) { [weak self] _ in
                 guard let self else { return }
+                Haptics.medium()
                 AppModel.shared.removeAnnotation(bookId: self.book.id, cfi: sel.cfi)
                 self.dismissSelectionMenu()
             })
@@ -635,14 +856,16 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
         present(alert, animated: true)
     }
 
-    // MARK: - Navigation & Return Banner
+    // MARK: - Navigation & Return Pill
 
     private func jumpTo(target: String, selector: String? = nil, recordReturn: Bool = true) {
         if recordReturn, let prev = book.cfi, !prev.isEmpty {
             returnCfi = prev
-            returnLabel.text = "Back to \(currentChapterTitle) (\(book.progressPercent)%)"
-            returnBar.isHidden = false
-            layoutAll(in: view.bounds.size)
+            var cfg = returnBtn.configuration ?? .plain()
+            cfg.title = "Back to \(currentChapterTitle) (\(book.progressPercent)%)"
+            returnBtn.configuration = cfg
+            returnPill.isHidden = false
+            UIView.animate(withDuration: 0.22) { self.returnPill.alpha = 1 }
         }
         let escapedTarget = target.replacingOccurrences(of: "'", with: "\\'")
         if let sel = selector {
@@ -653,42 +876,42 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
         }
     }
 
-    @objc private func jumpToReturnLocation() {
+    private func jumpToReturnLocation() {
         guard let target = returnCfi else { return }
-        returnCfi = nil
-        returnBar.isHidden = true
+        hideReturnPill()
         jumpTo(target: target, recordReturn: false)
     }
 
-    // MARK: - Panels (Contents / Notes / Search / Typography / Theme)
-
-    private weak var activeSearchController: SearchController?
-
-    private func handleToolTap(_ idx: Int) {
-        switch idx {
-        case 0: openToc()
-        case 1: openAnnotations()
-        case 2: openSearch()
-        case 3: openTypography()
-        case 4: openTheme()
-        default: break
+    private func hideReturnPill() {
+        returnCfi = nil
+        UIView.animate(withDuration: 0.16, animations: { self.returnPill.alpha = 0 }) { _ in
+            self.returnPill.isHidden = true
         }
     }
 
-    private func openToc() {
-        let vc = TocController(
+    // MARK: - Native iOS 26 Sheets
+
+    @objc private func openContentsFromTitle() {
+        Haptics.light()
+        openContents(tab: .chapters)
+    }
+
+    private func openContents(tab: ContentsSheetController.Tab) {
+        let vc = ContentsSheetController(
+            bookId: book.id,
             bookTitle: book.displayTitle,
             toc: tocItems,
             currentHref: currentHref,
             sectionPercents: sectionPercents,
             timeline: timeline,
             images: bookImages,
+            initialTab: tab,
             fetchImage: { [weak self] path, completion in
                 self?.fetchArchiveImage(path: path, completion: completion)
             }
         )
         vc.onSelectHref = { [weak self] href in
-            self?.dismiss(animated: false)
+            self?.dismiss(animated: true)
             let parts = href.split(separator: "#", maxSplits: 1).map(String.init)
             if parts.count == 2 {
                 self?.jumpTo(target: parts[0], selector: "#\(parts[1])")
@@ -697,59 +920,54 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
             }
         }
         vc.onSelectCfi = { [weak self] cfi in
-            self?.dismiss(animated: false)
+            self?.dismiss(animated: true)
             self?.jumpTo(target: cfi)
         }
         vc.onSelectImage = { [weak self] img, caption in
-            self?.dismiss(animated: false) {
+            self?.dismiss(animated: true) {
                 self?.presentImageViewer(img, caption: caption)
             }
         }
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false)
+        presentSheet(vc, detents: [.medium(), .large()], undimmedMedium: false)
     }
 
-    private func openAnnotations() {
-        let vc = AnnotationsController(bookId: book.id)
-        vc.onJumpToCfi = { [weak self] cfi in
-            self?.dismiss(animated: false)
-            self?.jumpTo(target: cfi)
+    private func openAppearance() {
+        let vc = AppearanceSheetController(bookId: book.id)
+        vc.onChanged = { [weak self] in
+            self?.pushTypographyAndThemeToWeb()
         }
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false)
+        presentSheet(vc, detents: [.medium(), .large()], undimmedMedium: true)
     }
 
     private func openSearch(initialQuery: String = "") {
-        let vc = SearchController(initialQuery: initialQuery)
+        let vc = SearchSheetController(initialQuery: initialQuery)
         vc.onSearch = { [weak self] q in
             let escaped = q.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
             self?.evalJS("window.FlowBridge && window.FlowBridge.search('\(escaped)');")
         }
         vc.onSelectCfi = { [weak self] cfi in
-            self?.dismiss(animated: false)
+            self?.dismiss(animated: true)
             self?.jumpTo(target: cfi)
         }
         activeSearchController = vc
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false)
+        presentSheet(vc, detents: [.medium(), .large()], undimmedMedium: false)
     }
 
-    private func openTypography() {
-        let vc = TypographyController(bookId: book.id)
-        vc.onChanged = { [weak self] in
-            self?.pushTypographyAndThemeToWeb()
+    private func presentSheet(
+        _ vc: UIViewController,
+        detents: [UISheetPresentationController.Detent],
+        undimmedMedium: Bool
+    ) {
+        vc.modalPresentationStyle = .pageSheet
+        if let sheet = vc.sheetPresentationController {
+            sheet.detents = detents
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 32
+            if undimmedMedium {
+                sheet.largestUndimmedDetentIdentifier = .medium
+            }
         }
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false)
-    }
-
-    private func openTheme() {
-        let vc = ThemeController()
-        vc.onChanged = { [weak self] in
-            self?.pushTypographyAndThemeToWeb()
-        }
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false)
+        present(vc, animated: true)
     }
 
     private func fetchArchiveImage(path: String, completion: @escaping (UIImage?) -> Void) {
@@ -762,251 +980,201 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     private func presentImageViewer(_ image: UIImage, caption: String) {
         let vc = ImageViewerController(image: image, caption: caption)
         vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false)
+        present(vc, animated: true)
     }
 }
 
-/// Square Swiss floating text selection menu matching `.sel-menu` in Web/index.html.
-final class SelectionPopoverView: UIView {
+// MARK: - Bottom Dock Action Button (SF Symbol + label with tactile bounce)
+
+private final class DockActionButton: UIControl {
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+
+    init(title: String, systemImage: String) {
+        super.init(frame: .zero)
+        isAccessibilityElement = true
+        accessibilityLabel = title
+        accessibilityTraits = .button
+
+        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 2
+        stack.isUserInteractionEnabled = false
+        addSubview(stack)
+
+        iconView.image = UIImage(systemName: systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+        iconView.tintColor = .label
+        iconView.contentMode = .scaleAspectFit
+
+        titleLabel.text = title
+        titleLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        titleLabel.textColor = .label
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.88, y: 0.88) : .identity
+                self.alpha = self.isHighlighted ? 0.65 : 1.0
+            }
+        }
+    }
+}
+
+// MARK: - Floating Dark Refractive Text Selection Capsule
+
+final class SelectionPillView: UIView {
     var onCopy: (() -> Void)?
-    var onSearch: (() -> Void)?
     var onNote: (() -> Void)?
     var onDefine: (() -> Void)?
+    var onSearch: (() -> Void)?
     var onColor: ((AnnotationColor) -> Void)?
 
-    private let copyBtn = BarTextButton("Copy", size: 13, weight: 600, showLeftRule: false)
-    private let searchBtn = BarTextButton("Search", size: 13, weight: 600, showLeftRule: true)
-    private let noteBtn = BarTextButton("Note", size: 13, weight: 600, showLeftRule: true)
-    private let defineBtn = BarTextButton("Define", size: 13, weight: 600, showLeftRule: true)
-    private let midRule = Box(.rule)
-    private var swatchBtns: [SwatchButton] = []
+    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterialDark))
+    private let defineBtn = UIButton(type: .system)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .panel
-        layer.borderWidth = 2
-        layer.borderColor = UIColor.ink.resolvedColor(with: traitCollection).cgColor
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.34
+        layer.shadowRadius = 20
+        layer.shadowOffset = CGSize(width: 0, height: 10)
 
-        copyBtn.onTap = { [weak self] in self?.onCopy?() }
-        searchBtn.onTap = { [weak self] in self?.onSearch?() }
-        noteBtn.onTap = { [weak self] in self?.onNote?() }
-        defineBtn.onTap = { [weak self] in self?.onDefine?() }
+        blurView.translatesAutoresizingMaskIntoConstraints = false
+        blurView.layer.cornerRadius = 24
+        blurView.layer.cornerCurve = .continuous
+        blurView.clipsToBounds = true
+        blurView.layer.borderWidth = 0.75
+        blurView.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        addSubview(blurView)
 
-        addSubview(copyBtn)
-        addSubview(searchBtn)
-        addSubview(noteBtn)
-        addSubview(defineBtn)
-        addSubview(midRule)
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 8
+        blurView.contentView.addSubview(stack)
 
-        for (i, color) in AnnotationColor.allCases.enumerated() {
-            let btn = SwatchButton(color: color, showLeftRule: i > 0)
-            btn.onTap = { [weak self] in self?.onColor?(color) }
-            swatchBtns.append(btn)
-            addSubview(btn)
+        let actionsRow = UIStackView()
+        actionsRow.axis = .horizontal
+        actionsRow.distribution = .fillEqually
+        actionsRow.spacing = 2
+
+        let copyBtn = makeActionButton("Copy") { [weak self] in self?.onCopy?() }
+        let noteBtn = makeActionButton("Note") { [weak self] in self?.onNote?() }
+        configureActionButton(defineBtn, title: "Define") { [weak self] in self?.onDefine?() }
+        let searchBtn = makeActionButton("Search") { [weak self] in self?.onSearch?() }
+
+        actionsRow.addArrangedSubview(copyBtn)
+        actionsRow.addArrangedSubview(noteBtn)
+        actionsRow.addArrangedSubview(defineBtn)
+        actionsRow.addArrangedSubview(searchBtn)
+
+        let sep = UIView()
+        sep.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        sep.translatesAutoresizingMaskIntoConstraints = false
+        sep.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+
+        let swatchesRow = UIStackView()
+        swatchesRow.axis = .horizontal
+        swatchesRow.distribution = .equalCentering
+        swatchesRow.alignment = .center
+        swatchesRow.isLayoutMarginsRelativeArrangement = true
+        swatchesRow.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+
+        for color in AnnotationColor.allCases {
+            let dot = SwatchDotButton(color: color)
+            dot.addAction(UIAction { [weak self] _ in
+                Haptics.light()
+                self?.onColor?(color)
+            }, for: .touchUpInside)
+            swatchesRow.addArrangedSubview(dot)
         }
+
+        stack.addArrangedSubview(actionsRow)
+        stack.addArrangedSubview(sep)
+        stack.addArrangedSubview(swatchesRow)
+
+        NSLayoutConstraint.activate([
+            blurView.topAnchor.constraint(equalTo: topAnchor),
+            blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            stack.topAnchor.constraint(equalTo: blurView.contentView.topAnchor, constant: 9),
+            stack.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -10),
+            stack.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor, constant: -10),
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func setDefined(_ defined: Bool) {
-        defineBtn.setTitle(defined ? "Undefine" : "Define")
+        var cfg = defineBtn.configuration ?? .plain()
+        cfg.title = defined ? "Undefine" : "Define"
+        defineBtn.configuration = cfg
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let w = bounds.width - 4
-        let topH: CGFloat = 39
-        let botH: CGFloat = bounds.height - 4 - topH - 1
-        let topBtns = [copyBtn, searchBtn, noteBtn, defineBtn]
-        var x: CGFloat = 2
-        for (i, b) in topBtns.enumerated() {
-            let bw = (i == 3) ? (bounds.width - 2 - x) : (w / 4).rounded()
-            b.frame = CGRect(x: x, y: 2, width: bw, height: topH)
-            x += bw
-        }
-        midRule.frame = CGRect(x: 2, y: 2 + topH, width: w, height: 1)
-        x = 2
-        for (i, b) in swatchBtns.enumerated() {
-            let bw = (i == 3) ? (bounds.width - 2 - x) : (w / 4).rounded()
-            b.frame = CGRect(x: x, y: 2 + topH + 1, width: bw, height: botH)
-            x += bw
-        }
+    private func makeActionButton(_ title: String, action: @escaping () -> Void) -> UIButton {
+        let btn = UIButton(type: .system)
+        configureActionButton(btn, title: title, action: action)
+        return btn
     }
 
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        layer.borderColor = UIColor.ink.resolvedColor(with: traitCollection).cgColor
+    private func configureActionButton(_ btn: UIButton, title: String, action: @escaping () -> Void) {
+        var cfg = UIButton.Configuration.plain()
+        var attr = AttributedString(title)
+        attr.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        cfg.attributedTitle = attr
+        cfg.baseForegroundColor = .white
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
+        btn.configuration = cfg
+        btn.addAction(UIAction { _ in
+            Haptics.light()
+            action()
+        }, for: .touchUpInside)
     }
 }
 
-private final class SwatchButton: UIControl {
-    private let swatch = UIView()
-    private let leftRule = Box(.rule)
-    var onTap: (() -> Void)?
-
-    init(color: AnnotationColor, showLeftRule: Bool) {
+private final class SwatchDotButton: UIControl {
+    init(color: AnnotationColor) {
         super.init(frame: .zero)
-        backgroundColor = .panel
-        swatch.backgroundColor = UIColor.highlightFill(color)
-        swatch.layer.borderWidth = 1
-        swatch.layer.borderColor = UIColor.ink.resolvedColor(with: traitCollection).cgColor
-        swatch.isUserInteractionEnabled = false
-        leftRule.isHidden = !showLeftRule
-        addSubview(swatch)
-        addSubview(leftRule)
-        isAccessibilityElement = true
-        accessibilityTraits = .button
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 26).isActive = true
+        heightAnchor.constraint(equalToConstant: 26).isActive = true
+        backgroundColor = color.uiColor
+        layer.cornerRadius = 13
+        layer.borderWidth = 2
+        layer.borderColor = UIColor.white.withAlphaComponent(0.9).cgColor
         accessibilityLabel = "Highlight \(color.rawValue)"
-        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        isAccessibilityElement = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        swatch.frame = CGRect(x: ((bounds.width - 20) / 2).rounded(), y: ((bounds.height - 20) / 2).rounded(), width: 20, height: 20)
-        leftRule.frame = CGRect(x: 0, y: 0, width: 1, height: bounds.height)
-    }
-
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        swatch.layer.borderColor = UIColor.ink.resolvedColor(with: traitCollection).cgColor
-    }
-
-    @objc private func tapped() { onTap?() }
-}
-
-/// Fullscreen pinch-zoomable image viewer (Flow web PhotoSlider parity).
-final class ImageViewerController: UIViewController, UIScrollViewDelegate {
-    private let scroll = UIScrollView()
-    private let imgView = UIImageView()
-    private let topBar = UIView()
-    private let captionLabel = Label("", size: 14, weight: 600, color: .white, lineHeight: 20)
-    private let closeBtn = IconButton(Icon.close, iconSize: 18, label: "Close")
-
-    init(image: UIImage, caption: String) {
-        super.init(nibName: nil, bundle: nil)
-        imgView.image = image
-        captionLabel.text = caption.isEmpty ? "Image" : caption
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .black
-
-        scroll.delegate = self
-        scroll.minimumZoomScale = 1
-        scroll.maximumZoomScale = 4
-        scroll.backgroundColor = .black
-        imgView.contentMode = .scaleAspectFit
-        scroll.addSubview(imgView)
-        view.addSubview(scroll)
-
-        topBar.backgroundColor = UIColor.black.withAlphaComponent(0.7)
-        closeBtn.backgroundColor = .clear
-        closeBtn.iconView.tint = .white
-        closeBtn.onTap = { [weak self] in self?.dismiss(animated: false) }
-        topBar.addSubview(captionLabel)
-        topBar.addSubview(closeBtn)
-        view.addSubview(topBar)
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let safe = view.safeAreaInsets
-        topBar.frame = CGRect(x: 0, y: safe.top, width: view.bounds.width, height: 52)
-        closeBtn.frame = CGRect(x: view.bounds.width - safe.right - 48, y: 0, width: 48, height: 52)
-        captionLabel.frame = CGRect(x: safe.left + 16, y: 16, width: view.bounds.width - safe.left - safe.right - 72, height: 20)
-        scroll.frame = view.bounds
-        imgView.frame = scroll.bounds
-    }
-
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imgView }
-}
-
-/// Deterministic fixture preview for `-fixture -state reader` matching `#reader` in Web/index.html.
-private final class FixtureReaderPreview: UIView {
-    private let chLabel = Label("Book IV", size: 13, weight: 600, color: .muted, lineHeight: 18, numeric: true)
-    private let p1 = UILabel()
-    private let p2 = UILabel()
-    private let menu = SelectionPopoverView()
-    private let p3 = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .panel
-        addSubview(chLabel)
-        for p in [p1, p2, p3] {
-            p.numberOfLines = 0
-            addSubview(p)
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.14) {
+                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.82, y: 0.82) : .identity
+            }
         }
-        addSubview(menu)
-        configureText()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func makePara(_ text: String, highlight: (String, UIColor)? = nil) -> NSAttributedString {
-        let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = 26
-        style.maximumLineHeight = 26
-        let font = UIFont(name: "Georgia", size: 16) ?? UIFont.systemFont(ofSize: 16)
-        let attr = NSMutableAttributedString(string: text, attributes: [
-            .font: font,
-            .foregroundColor: UIColor.ink,
-            .paragraphStyle: style,
-        ])
-        if let (sub, color) = highlight, let r = text.range(of: sub) {
-            attr.addAttribute(.backgroundColor, value: color, range: NSRange(r, in: text))
-        }
-        return attr
-    }
-
-    private func configureText() {
-        p1.attributedText = makePara("Men seek retreats for themselves, houses in the country, sea-shores, and mountains; and thou too art wont to desire such things very much.")
-        p2.attributedText = makePara(
-            "But this is altogether a mark of the most common sort of men, for it is in thy power whenever thou shalt choose to retire into thyself. For nowhere either with more quiet or more freedom from trouble does a man retire than into his own soul.",
-            highlight: ("it is in thy power whenever thou shalt choose to retire into thyself", .hlYellow)
-        )
-        p3.attributedText = makePara(
-            "Constantly then give to thyself this retreat, and renew thyself; and let thy principles be brief and fundamental.",
-            highlight: ("renew thyself", .hlBlue)
-        )
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let x: CGFloat = 20
-        let w = bounds.width - 40
-        var y: CGFloat = 16
-        chLabel.frame = CGRect(x: x, y: y, width: w, height: 18)
-        y += 18 + 10
-        let h1 = ceil(p1.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height)
-        p1.frame = CGRect(x: x, y: y, width: w, height: h1)
-        y += h1 + 12
-        let h2 = ceil(p2.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height)
-        p2.frame = CGRect(x: x, y: y, width: w, height: h2)
-        y += h2 + 12
-        menu.frame = CGRect(x: x, y: y, width: w, height: 82)
-        y += 82 + 12
-        let h3 = ceil(p3.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height)
-        p3.frame = CGRect(x: x, y: y, width: w, height: h3)
     }
 }
 
-private extension UIColor {
-    static func fromHex(_ hex: String) -> UIColor {
-        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard let v = UInt32(clean, radix: 16) else { return .panel }
-        return UIColor(
-            red: CGFloat((v >> 16) & 255) / 255,
-            green: CGFloat((v >> 8) & 255) / 255,
-            blue: CGFloat(v & 255) / 255,
-            alpha: 1
-        )
+private extension NSLayoutConstraint {
+    func withPriority(_ priority: UILayoutPriority) -> NSLayoutConstraint {
+        self.priority = priority
+        return self
     }
 }

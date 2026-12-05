@@ -19,19 +19,13 @@ targets:
     platform: iOS
     sources:
       - path: App
-        excludes: ["Web/**", "ReaderWeb/**", "Fixture/**", "Fonts/**"]
+        excludes: ["ReaderWeb/**", "Fixture/**"]
       - path: core/Sources/FlowCore
         group: App/FlowCore
-      - path: App/Web
-        type: folder
-        buildPhase: resources
       - path: App/ReaderWeb
         type: folder
         buildPhase: resources
       - path: App/Fixture
-        type: folder
-        buildPhase: resources
-      - path: App/Fonts
         type: folder
         buildPhase: resources
     settings:
@@ -64,8 +58,6 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        UIAppFonts:
-          - Fonts/Archivo.ttf
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
         CFBundleDocumentTypes:
