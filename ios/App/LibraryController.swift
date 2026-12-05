@@ -66,13 +66,6 @@ final class LibraryController: UIViewController,
         reloadData()
     }
 
-    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: { _ in
-            self.collectionView.collectionViewLayout.invalidateLayout()
-        })
-    }
-
     // MARK: - Navigation Bar (pure native UIBarButtonItems -> automatic iOS 26 Liquid Glass pills)
 
     private func configureNavBar() {

@@ -204,12 +204,17 @@ extension UIColor {
     }
 }
 
+/// UIView backed directly by CAGradientLayer so its gradient always tracks Auto Layout bounds automatically.
+private final class GradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
+}
+
 /// Rounded, shadowed book cover view with loaded cover art OR deterministic editorial gradient,
 /// subtle spine sheen, floating `%` badge, offline/cloud status badge, and active download spinner.
 final class CoverArtView: UIView {
     private let shadowLayerView = UIView()
-    private let clipView = UIView()
-    private let gradientLayer = CAGradientLayer()
+    private let clipView = GradientView()
     private let spineHighlight = UIView()
     private let imageView = UIImageView()
     private let fallbackTitle = UILabel()
@@ -220,14 +225,18 @@ final class CoverArtView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
 
     private var compact: Bool = false
+    private var titleLeading: NSLayoutConstraint?
+    private var titleTrailing: NSLayoutConstraint?
+    private var authorLeading: NSLayoutConstraint?
+    private var authorTrailing: NSLayoutConstraint?
 
     private static let palettes: [(UIColor, UIColor)] = [
-        (UIColor(red: 0.13, green: 0.24, blue: 0.40, alpha: 1), UIColor(red: 0.06, green: 0.11, blue: 0.20, alpha: 1)), // Navy
-        (UIColor(red: 0.55, green: 0.24, blue: 0.12, alpha: 1), UIColor(red: 0.27, green: 0.11, blue: 0.05, alpha: 1)), // Rust
-        (UIColor(red: 0.18, green: 0.35, blue: 0.13, alpha: 1), UIColor(red: 0.08, green: 0.17, blue: 0.05, alpha: 1)), // Forest
-        (UIColor(red: 0.33, green: 0.16, blue: 0.51, alpha: 1), UIColor(red: 0.14, green: 0.06, blue: 0.24, alpha: 1)), // Plum
-        (UIColor(red: 0.16, green: 0.32, blue: 0.38, alpha: 1), UIColor(red: 0.07, green: 0.15, blue: 0.19, alpha: 1)), // Slate Teal
-        (UIColor(red: 0.45, green: 0.17, blue: 0.29, alpha: 1), UIColor(red: 0.22, green: 0.07, blue: 0.14, alpha: 1)), // Burgundy
+        (UIColor(red: 0.14, green: 0.26, blue: 0.44, alpha: 1), UIColor(red: 0.06, green: 0.12, blue: 0.22, alpha: 1)), // Navy
+        (UIColor(red: 0.58, green: 0.25, blue: 0.13, alpha: 1), UIColor(red: 0.29, green: 0.11, blue: 0.05, alpha: 1)), // Rust
+        (UIColor(red: 0.19, green: 0.38, blue: 0.14, alpha: 1), UIColor(red: 0.08, green: 0.18, blue: 0.06, alpha: 1)), // Forest
+        (UIColor(red: 0.35, green: 0.17, blue: 0.54, alpha: 1), UIColor(red: 0.15, green: 0.07, blue: 0.26, alpha: 1)), // Plum
+        (UIColor(red: 0.16, green: 0.34, blue: 0.40, alpha: 1), UIColor(red: 0.07, green: 0.16, blue: 0.20, alpha: 1)), // Slate Teal
+        (UIColor(red: 0.48, green: 0.18, blue: 0.31, alpha: 1), UIColor(red: 0.23, green: 0.07, blue: 0.15, alpha: 1)), // Burgundy
     ]
 
     override init(frame: CGRect) {
@@ -243,7 +252,7 @@ final class CoverArtView: UIView {
         shadowLayerView.translatesAutoresizingMaskIntoConstraints = false
         shadowLayerView.backgroundColor = .clear
         shadowLayerView.layer.shadowColor = UIColor.black.cgColor
-        shadowLayerView.layer.shadowOpacity = 0.20
+        shadowLayerView.layer.shadowOpacity = 0.22
         shadowLayerView.layer.shadowRadius = 12
         shadowLayerView.layer.shadowOffset = CGSize(width: 0, height: 6)
         addSubview(shadowLayerView)
@@ -252,11 +261,9 @@ final class CoverArtView: UIView {
         clipView.layer.cornerRadius = 13
         clipView.layer.cornerCurve = .continuous
         clipView.clipsToBounds = true
+        clipView.gradientLayer.startPoint = CGPoint(x: 0.1, y: 0.0)
+        clipView.gradientLayer.endPoint = CGPoint(x: 0.9, y: 1.0)
         shadowLayerView.addSubview(clipView)
-
-        gradientLayer.startPoint = CGPoint(x: 0.1, y: 0.0)
-        gradientLayer.endPoint = CGPoint(x: 0.9, y: 1.0)
-        clipView.layer.addSublayer(gradientLayer)
 
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
@@ -264,18 +271,22 @@ final class CoverArtView: UIView {
         clipView.addSubview(imageView)
 
         spineHighlight.translatesAutoresizingMaskIntoConstraints = false
-        spineHighlight.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        spineHighlight.backgroundColor = UIColor.white.withAlphaComponent(0.16)
         clipView.addSubview(spineHighlight)
 
         fallbackTitle.translatesAutoresizingMaskIntoConstraints = false
         fallbackTitle.textColor = .white
         fallbackTitle.numberOfLines = 4
+        fallbackTitle.lineBreakMode = .byTruncatingTail
+        fallbackTitle.adjustsFontSizeToFitWidth = true
+        fallbackTitle.minimumScaleFactor = 0.72
         fallbackTitle.font = UIFont(name: "Georgia-Bold", size: 15) ?? .boldSystemFont(ofSize: 15)
         clipView.addSubview(fallbackTitle)
 
         fallbackAuthor.translatesAutoresizingMaskIntoConstraints = false
-        fallbackAuthor.textColor = UIColor.white.withAlphaComponent(0.78)
+        fallbackAuthor.textColor = UIColor.white.withAlphaComponent(0.80)
         fallbackAuthor.numberOfLines = 2
+        fallbackAuthor.lineBreakMode = .byTruncatingTail
         fallbackAuthor.font = .systemFont(ofSize: 11, weight: .medium)
         clipView.addSubview(fallbackAuthor)
 
@@ -307,6 +318,15 @@ final class CoverArtView: UIView {
         spinner.hidesWhenStopped = true
         clipView.addSubview(spinner)
 
+        let tLead = fallbackTitle.leadingAnchor.constraint(equalTo: clipView.leadingAnchor, constant: 11)
+        let tTrail = fallbackTitle.trailingAnchor.constraint(equalTo: clipView.trailingAnchor, constant: -11)
+        let aLead = fallbackAuthor.leadingAnchor.constraint(equalTo: clipView.leadingAnchor, constant: 11)
+        let aTrail = fallbackAuthor.trailingAnchor.constraint(equalTo: clipView.trailingAnchor, constant: -38)
+        titleLeading = tLead
+        titleTrailing = tTrail
+        authorLeading = aLead
+        authorTrailing = aTrail
+
         NSLayoutConstraint.activate([
             shadowLayerView.topAnchor.constraint(equalTo: topAnchor),
             shadowLayerView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -328,12 +348,12 @@ final class CoverArtView: UIView {
             spineHighlight.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
             spineHighlight.widthAnchor.constraint(equalToConstant: 3),
 
-            fallbackAuthor.leadingAnchor.constraint(equalTo: clipView.leadingAnchor, constant: 10),
-            fallbackAuthor.trailingAnchor.constraint(equalTo: clipView.trailingAnchor, constant: -10),
+            aLead,
+            aTrail,
             fallbackAuthor.bottomAnchor.constraint(equalTo: clipView.bottomAnchor, constant: -10),
 
-            fallbackTitle.leadingAnchor.constraint(equalTo: clipView.leadingAnchor, constant: 10),
-            fallbackTitle.trailingAnchor.constraint(equalTo: clipView.trailingAnchor, constant: -10),
+            tLead,
+            tTrail,
             fallbackTitle.bottomAnchor.constraint(equalTo: fallbackAuthor.topAnchor, constant: -3),
 
             pctBadge.topAnchor.constraint(equalTo: clipView.topAnchor, constant: 8),
@@ -358,9 +378,8 @@ final class CoverArtView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        gradientLayer.frame = clipView.bounds
         shadowLayerView.layer.shadowPath = UIBezierPath(
-            roundedRect: shadowLayerView.bounds,
+            roundedRect: bounds,
             cornerRadius: clipView.layer.cornerRadius
         ).cgPath
     }
@@ -369,12 +388,18 @@ final class CoverArtView: UIView {
         self.compact = compact
         clipView.layer.cornerRadius = compact ? 10 : 13
         fallbackTitle.font = UIFont(name: "Georgia-Bold", size: compact ? 10 : 15) ?? .boldSystemFont(ofSize: compact ? 10 : 15)
+        fallbackTitle.numberOfLines = compact ? 2 : 4
         fallbackAuthor.font = .systemFont(ofSize: compact ? 8 : 11, weight: .medium)
+        titleLeading?.constant = compact ? 7 : 11
+        titleTrailing?.constant = compact ? -7 : -11
+        authorLeading?.constant = compact ? 7 : 11
+        authorTrailing?.constant = compact ? -7 : -38
 
         // Stable palette index per book ID
         let hash = book.id.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
         let pair = Self.palettes[abs(hash) % Self.palettes.count]
-        gradientLayer.colors = [pair.0.cgColor, pair.1.cgColor]
+        clipView.backgroundColor = pair.0
+        clipView.gradientLayer.colors = [pair.0.cgColor, pair.1.cgColor]
 
         if let data = AppModel.shared.store.readCoverFile(for: book.id), let img = UIImage(data: data) {
             imageView.image = img

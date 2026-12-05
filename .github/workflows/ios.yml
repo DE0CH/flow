@@ -121,7 +121,14 @@ jobs:
           PY
           { grep -E "error:|XCTAssert" "$RUNNER_TEMP/test.log" | head -8; grep -E "COMPARE " "$RUNNER_TEMP/test.log" | head -14; } \
             | while IFS= read -r l; do echo "::warning title=replica::${l:0:900}"; done || true
-          grep -qE "\*\* TEST (EXECUTE )?SUCCEEDED \*\*" "$RUNNER_TEMP/test.log"
+          if ! grep -qE "\*\* TEST (EXECUTE )?SUCCEEDED \*\*" "$RUNNER_TEMP/test.log"; then
+            CRASH=$(ls -t ~/Library/Logs/DiagnosticReports/Flow*.ips 2>/dev/null | head -1 || true)
+            if [ -n "$CRASH" ]; then
+              echo "=== Latest crash report: $CRASH ==="
+              head -120 "$CRASH"
+            fi
+            exit 1
+          fi
       - name: Upload replica screenshots and log
         if: always()
         continue-on-error: true

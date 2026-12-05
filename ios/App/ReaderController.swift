@@ -139,8 +139,9 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: nil) { _ in
-            self.evalJS("window.FlowBridge && window.FlowBridge.resize();")
+        guard isViewLoaded else { return }
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.evalJS("window.FlowBridge && window.FlowBridge.resize();")
         }
     }
 
@@ -589,7 +590,7 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
     }
 
     private func evalJS(_ code: String) {
-        webView.evaluateJavaScript(code, completionHandler: nil)
+        webView?.evaluateJavaScript(code, completionHandler: nil)
     }
 
     // MARK: - JS -> Swift Messages
