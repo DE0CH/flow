@@ -60,8 +60,8 @@ final class SignInController: UIViewController {
         let innerW = sheetW - 40
 
         let descH = descLabel.heightForWidth(innerW)
-        let sheetH: CGFloat = 24 + 36 + 16 + 30 + 8 + descH + 20 + 48 + 12 + 18 + 24
-        let usableH = size.height - safe.top - safe.bottom
+        let sheetH: CGFloat = 24 + 36 + 16 + 30 + 8 + descH + 20 + 48 + 12 + 18 + 24 + 2
+        let usableH = size.height - safe.top
         let sheetX = safe.left + ((availW - sheetW) / 2).rounded(.down)
         let sheetY = safe.top + max(24, ((usableH - sheetH) / 2).rounded(.down))
 

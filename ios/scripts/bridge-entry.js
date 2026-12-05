@@ -1,4 +1,4 @@
-import ePub from '../../../packages/epubjs/src/index.js'
+import ePub from '../../packages/epubjs/src/index.js'
 
 const COLOR_MAP = {
   yellow: 'rgba(217, 119, 6, 0.24)',
@@ -301,7 +301,7 @@ window.FlowBridge = {
         width: '100%',
         height: '100%',
         spread,
-        allowScriptedContent: false,
+        allowScriptedContent: true,
       })
 
       currentRendition.themes.default(DEFAULT_STYLE)

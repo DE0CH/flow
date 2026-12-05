@@ -45,7 +45,7 @@ private func layoutPanelHeader(
     let x0 = safe.left
     let w = size.width - safe.left - safe.right
     bar.frame = CGRect(x: 0, y: safe.top, width: size.width, height: 52)
-    var leftEdge = x0 + 16
+    var leftEdge = x0 + 12
     if let back {
         back.frame = CGRect(x: x0, y: 0, width: 48, height: 51)
         leftEdge = x0 + 48 + 12
@@ -360,7 +360,7 @@ private final class TocRowView: UIControl {
         addSubview(rule)
         isAccessibilityElement = true
         accessibilityTraits = .button
-        accessibilityLabel = "\(title) \(rightText)"
+        accessibilityLabel = title
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
     }
 
@@ -999,20 +999,20 @@ final class TypographyController: UIViewController, UIDocumentPickerDelegate {
 
         var y: CGFloat = 0
         for r in rows {
-            let rh: CGFloat = (r.sub != nil) ? 62 : 52
+            let rh: CGFloat = (r.sub != nil) ? 65 : 61
             let ctrlW: CGFloat
             if let seg = r.control as? SwissSegmented {
                 ctrlW = min(200, seg.naturalWidth)
             } else {
                 ctrlW = 132
             }
-            r.control.frame = CGRect(x: size.width - safe.right - 16 - ctrlW, y: y + ((rh - 36) / 2).rounded(), width: ctrlW, height: 36)
+            r.control.frame = CGRect(x: size.width - safe.right - 16 - ctrlW, y: y + 12, width: ctrlW, height: 36)
             let labelW = max(60, size.width - safe.left - safe.right - 32 - ctrlW - 12)
             if let sub = r.sub {
-                r.label.frame = CGRect(x: safe.left + 16, y: y + 11, width: labelW, height: 22)
-                sub.frame = CGRect(x: safe.left + 16, y: y + 33, width: labelW, height: 18)
+                r.label.frame = CGRect(x: safe.left + 16, y: y + 12, width: labelW, height: 22)
+                sub.frame = CGRect(x: safe.left + 16, y: y + 34, width: labelW, height: 18)
             } else {
-                r.label.frame = CGRect(x: safe.left + 16, y: y + 15, width: labelW, height: 22)
+                r.label.frame = CGRect(x: safe.left + 16, y: y + 19, width: labelW, height: 22)
             }
             r.rule.frame = CGRect(x: 0, y: y + rh - 1, width: size.width, height: 1)
             y += rh
@@ -1110,16 +1110,20 @@ final class SettingsController: UIViewController, UIDocumentPickerDelegate {
     private let accHead = SheetHeaderView("Account", right: "Firebase synced")
     private let emailLabel = Label("", size: 15, weight: 400, color: .ink, lineHeight: 22)
     private let syncTimeLabel = Label("", size: 13, weight: 400, color: .muted, lineHeight: 18)
+    private let accRowRule = Box(.rule)
     private let syncBtn = FlatButton("Sync now", primary: true)
     private let signOutBtn = FlatButton("Sign out", primary: false)
+    private let accBottomRule = Box(.rule)
 
     // Offline storage sheet
     private let storeSheet = UIView()
     private let storeHead = SheetHeaderView("Offline storage", right: "0 KB", numericRight: true)
     private let cachedCountLabel = Label("", size: 15, weight: 400, color: .ink, lineHeight: 22)
     private let cacheNoteLabel = Label("Clearing cache keeps cloud books", size: 13, weight: 400, color: .muted, lineHeight: 18)
+    private let storeRowRule = Box(.rule)
     private let dlAllBtn = FlatButton("Download all", primary: true)
     private let clearCacheBtn = FlatButton("Clear cache", primary: false)
+    private let storeBottomRule = Box(.rule)
 
     // Appearance & Reader sheet
     private let appSheet = UIView()
@@ -1132,12 +1136,14 @@ final class SettingsController: UIViewController, UIDocumentPickerDelegate {
     private let rApp2 = Box(.rule)
     private let selLabel = Label("Auto selection menu", size: 15, weight: 400, color: .ink, lineHeight: 22)
     private let selSeg = SwissSegmented(items: ["On", "Off"], selected: 0)
+    private let appBottomRule = Box(.rule)
 
     // Backup sheet
     private let backupSheet = UIView()
     private let backupHead = SheetHeaderView("Backup", right: "Compatible with Flow web")
     private let exportBtn = FlatButton("Export ZIP", primary: false)
     private let restoreBtn = FlatButton("Restore ZIP", primary: false)
+    private let backupBottomRule = Box(.rule)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1156,10 +1162,10 @@ final class SettingsController: UIViewController, UIDocumentPickerDelegate {
             content.addSubview(s)
         }
 
-        [accHead, emailLabel, syncTimeLabel, syncBtn, signOutBtn].forEach { accSheet.addSubview($0) }
-        [storeHead, cachedCountLabel, cacheNoteLabel, dlAllBtn, clearCacheBtn].forEach { storeSheet.addSubview($0) }
-        [appHead, schemeLabel, schemeSeg, rApp1, langLabel, langSeg, rApp2, selLabel, selSeg].forEach { appSheet.addSubview($0) }
-        [backupHead, exportBtn, restoreBtn].forEach { backupSheet.addSubview($0) }
+        [accHead, emailLabel, syncTimeLabel, accRowRule, syncBtn, signOutBtn, accBottomRule].forEach { accSheet.addSubview($0) }
+        [storeHead, cachedCountLabel, cacheNoteLabel, storeRowRule, dlAllBtn, clearCacheBtn, storeBottomRule].forEach { storeSheet.addSubview($0) }
+        [appHead, schemeLabel, schemeSeg, rApp1, langLabel, langSeg, rApp2, selLabel, selSeg, appBottomRule].forEach { appSheet.addSubview($0) }
+        [backupHead, exportBtn, restoreBtn, backupBottomRule].forEach { backupSheet.addSubview($0) }
 
         syncBtn.onTap = { Task { @MainActor in await AppModel.shared.syncNow() } }
         signOutBtn.onTap = { [weak self] in
@@ -1244,28 +1250,32 @@ final class SettingsController: UIViewController, UIDocumentPickerDelegate {
         var y: CGFloat = 0
         let btnW = ((w - 32 - 8) / 2).rounded(.down)
 
-        // Account sheet
-        let accH: CGFloat = 36 + 12 + 22 + 2 + 18 + 12 + 44 + 12
+        // Account sheet: head 36 + row 65 (12+22+18+12+1) + btn-grid 68 (12+44+12) + bottom rule 1 = 170
+        let accH: CGFloat = 36 + 65 + 68 + 1
         accSheet.frame = CGRect(x: 0, y: y, width: size.width, height: accH)
         accHead.frame = CGRect(x: 0, y: 0, width: size.width, height: 36)
         emailLabel.frame = CGRect(x: x0 + 16, y: 48, width: w - 32, height: 22)
-        syncTimeLabel.frame = CGRect(x: x0 + 16, y: 72, width: w - 32, height: 18)
-        syncBtn.frame = CGRect(x: x0 + 16, y: 102, width: btnW, height: 44)
-        signOutBtn.frame = CGRect(x: x0 + 16 + btnW + 8, y: 102, width: w - 32 - btnW - 8, height: 44)
+        syncTimeLabel.frame = CGRect(x: x0 + 16, y: 70, width: w - 32, height: 18)
+        accRowRule.frame = CGRect(x: 0, y: 100, width: size.width, height: 1)
+        syncBtn.frame = CGRect(x: x0 + 16, y: 113, width: btnW, height: 44)
+        signOutBtn.frame = CGRect(x: x0 + 16 + btnW + 8, y: 113, width: w - 32 - btnW - 8, height: 44)
+        accBottomRule.frame = CGRect(x: 0, y: accH - 1, width: size.width, height: 1)
         y += accH + 8
 
-        // Offline storage sheet
-        let storeH: CGFloat = 36 + 12 + 22 + 2 + 18 + 12 + 44 + 12
+        // Offline storage sheet: same exact geometry (170)
+        let storeH: CGFloat = 36 + 65 + 68 + 1
         storeSheet.frame = CGRect(x: 0, y: y, width: size.width, height: storeH)
         storeHead.frame = CGRect(x: 0, y: 0, width: size.width, height: 36)
         cachedCountLabel.frame = CGRect(x: x0 + 16, y: 48, width: w - 32, height: 22)
-        cacheNoteLabel.frame = CGRect(x: x0 + 16, y: 72, width: w - 32, height: 18)
-        dlAllBtn.frame = CGRect(x: x0 + 16, y: 102, width: btnW, height: 44)
-        clearCacheBtn.frame = CGRect(x: x0 + 16 + btnW + 8, y: 102, width: w - 32 - btnW - 8, height: 44)
+        cacheNoteLabel.frame = CGRect(x: x0 + 16, y: 70, width: w - 32, height: 18)
+        storeRowRule.frame = CGRect(x: 0, y: 100, width: size.width, height: 1)
+        dlAllBtn.frame = CGRect(x: x0 + 16, y: 113, width: btnW, height: 44)
+        clearCacheBtn.frame = CGRect(x: x0 + 16 + btnW + 8, y: 113, width: w - 32 - btnW - 8, height: 44)
+        storeBottomRule.frame = CGRect(x: 0, y: storeH - 1, width: size.width, height: 1)
         y += storeH + 8
 
-        // Appearance sheet
-        let appH: CGFloat = 36 + 52 * 3
+        // Appearance sheet: head 36 + 3 rows of 61 (last 60) + bottom rule 1 = 219
+        let appH: CGFloat = 36 + 61 + 61 + 60 + 1
         appSheet.frame = CGRect(x: 0, y: y, width: size.width, height: appH)
         appHead.frame = CGRect(x: 0, y: 0, width: size.width, height: 36)
         let appRows: [(Label, SwissSegmented, Box?)] = [
@@ -1274,20 +1284,22 @@ final class SettingsController: UIViewController, UIDocumentPickerDelegate {
             (selLabel, selSeg, nil),
         ]
         for (i, row) in appRows.enumerated() {
-            let ry: CGFloat = 36 + CGFloat(i) * 52
+            let ry: CGFloat = 36 + CGFloat(i) * 61
             let cw = min(196, row.1.naturalWidth)
-            row.1.frame = CGRect(x: x0 + w - 16 - cw, y: ry + 8, width: cw, height: 36)
-            row.0.frame = CGRect(x: x0 + 16, y: ry + 15, width: w - 32 - cw - 8, height: 22)
-            row.2?.frame = CGRect(x: 0, y: ry + 51, width: size.width, height: 1)
+            row.1.frame = CGRect(x: x0 + w - 16 - cw, y: ry + 12, width: cw, height: 36)
+            row.0.frame = CGRect(x: x0 + 16, y: ry + 19, width: w - 32 - cw - 8, height: 22)
+            row.2?.frame = CGRect(x: 0, y: ry + 60, width: size.width, height: 1)
         }
+        appBottomRule.frame = CGRect(x: 0, y: appH - 1, width: size.width, height: 1)
         y += appH + 8
 
-        // Backup sheet
-        let bakH: CGFloat = 36 + 12 + 44 + 12
+        // Backup sheet: head 36 + btn-grid 68 + bottom rule 1 = 105
+        let bakH: CGFloat = 36 + 68 + 1
         backupSheet.frame = CGRect(x: 0, y: y, width: size.width, height: bakH)
         backupHead.frame = CGRect(x: 0, y: 0, width: size.width, height: 36)
         exportBtn.frame = CGRect(x: x0 + 16, y: 48, width: btnW, height: 44)
         restoreBtn.frame = CGRect(x: x0 + 16 + btnW + 8, y: 48, width: w - 32 - btnW - 8, height: 44)
+        backupBottomRule.frame = CGRect(x: 0, y: bakH - 1, width: size.width, height: 1)
         y += bakH + 16 + safe.bottom
 
         content.frame = CGRect(x: 0, y: 0, width: size.width, height: y)

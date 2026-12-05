@@ -26,7 +26,6 @@ targets:
         type: folder
         buildPhase: resources
       - path: App/ReaderWeb
-        excludes: ["bridge-entry.js"]
         type: folder
         buildPhase: resources
       - path: App/Fixture

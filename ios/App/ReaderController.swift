@@ -89,6 +89,7 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
 
     // Fixture static reader preview (only when launched with -fixture -state reader for pixel comparison)
     private var fixtureReaderView: FixtureReaderPreview?
+    private let stateProbe = UIView()
 
     init(book: BookRecord) {
         self.book = book
@@ -178,6 +179,12 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
         view.addSubview(selectionMenu)
 
         updateProgressViews(chapter: book.annotations.first?.spine.title ?? "Book IV", percent: book.progressPercent)
+
+        stateProbe.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        stateProbe.isAccessibilityElement = true
+        stateProbe.accessibilityIdentifier = "reader-state"
+        stateProbe.accessibilityLabel = "loading"
+        view.addSubview(stateProbe)
 
         NotificationCenter.default.addObserver(self, selector: #selector(modelDidChange), name: .flowModelDidChange, object: nil)
 
@@ -430,6 +437,12 @@ final class ReaderController: UIViewController, WKScriptMessageHandler, WKNaviga
                 timeline.insert(TimelinePoint(cfi: cfi, chapterTitle: currentChapterTitle, percentage: pctInt, timestamp: Date()), at: 0)
                 if timeline.count > 40 { timeline.removeLast() }
             }
+            stateProbe.accessibilityLabel = "ready"
+            stateProbe.accessibilityValue = "\(currentChapterTitle)|\(cfi)"
+
+        case "error":
+            let msg = (body["message"] as? String) ?? "unknown"
+            stateProbe.accessibilityLabel = "error: \(msg)"
 
         case "tap":
             if !selectionMenu.isHidden {

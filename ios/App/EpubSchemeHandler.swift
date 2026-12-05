@@ -27,10 +27,19 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
 
         switch host {
         case "app":
-            if let dir = Bundle.main.url(forResource: "ReaderWeb", withExtension: nil) {
-                data = try? Data(contentsOf: dir.appendingPathComponent(name))
+            if let dir = Bundle.main.url(forResource: "ReaderWeb", withExtension: nil),
+               let d = try? Data(contentsOf: dir.appendingPathComponent(name)) {
+                data = d
             } else {
-                data = nil
+                let ns = name as NSString
+                let stem = ns.deletingPathExtension
+                let ext = ns.pathExtension
+                if let url = Bundle.main.url(forResource: stem, withExtension: ext, subdirectory: "ReaderWeb")
+                    ?? Bundle.main.url(forResource: stem, withExtension: ext) {
+                    data = try? Data(contentsOf: url)
+                } else {
+                    data = nil
+                }
             }
             mime = name.hasSuffix(".js") ? "application/javascript; charset=utf-8" : "text/html; charset=utf-8"
 

@@ -42,10 +42,22 @@ final class FlowUITests: XCTestCase {
         app.buttons["Back"].tap()
         XCTAssertTrue(app.staticTexts["Flow"].waitForExistence(timeout: 10), texts(app))
 
-        // Open real EPUB offline in @flow/epubjs WKWebView
+        // Open real EPUB offline in @flow/epubjs WKWebView and verify it renders
         app.buttons["Meditations, 42 percent, Offline"].tap()
         XCTAssertTrue(app.staticTexts["Meditations"].waitForExistence(timeout: 15), texts(app))
-        Thread.sleep(forTimeInterval: 2.5)
+        let probe = app.descendants(matching: .any)["reader-state"].firstMatch
+        let end = Date().addingTimeInterval(25)
+        var readerState = "missing"
+        while Date() < end {
+            if probe.exists {
+                readerState = probe.label
+                if readerState == "ready" || readerState.hasPrefix("error:") { break }
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        print("READER EPUB state: \(readerState) value=\(probe.value as? String ?? "")")
+        XCTAssertEqual(readerState, "ready", "EPUB did not finish rendering: \(readerState)")
+        Thread.sleep(forTimeInterval: 1.5)
         shot("flow-reader-live-epub")
 
         // Rotate to landscape and back

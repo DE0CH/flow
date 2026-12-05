@@ -21,7 +21,7 @@ final class LibraryController: UIViewController, UIDocumentPickerDelegate {
     private let statusPip = Box(.ink)
     private let statusLabel = Label("", size: 13, weight: 400, color: .muted, lineHeight: 18)
     private let statusRightBtn = UIControl()
-    private let statusRightLabel = Label("", size: 13, weight: 600, color: .ink, lineHeight: 18, numeric: true)
+    private let statusRightLabel = Label("", size: 13, weight: 600, color: .ink, lineHeight: 18)
     private let statusRule = Box(.rule)
 
     private let actionBar = UIView()
