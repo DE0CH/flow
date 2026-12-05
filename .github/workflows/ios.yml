@@ -48,11 +48,29 @@ jobs:
       - name: Xcode and XcodeGen
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          FLOW_IOS_FIREBASE_API_KEY: ${{ secrets.FLOW_IOS_FIREBASE_API_KEY }}
         run: |
           XCODE=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           echo "Using $XCODE"; sudo xcode-select -s "$XCODE"; xcodebuild -version
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           sed -i '' "s/BUILD_NUMBER: \"1\"/BUILD_NUMBER: \"$BUILD_NUMBER\"/" project.yml
+          python3 - <<'PY'
+          import os, re, urllib.request
+          key = os.environ.get("FLOW_IOS_FIREBASE_API_KEY", "").strip()
+          if not key:
+              html = urllib.request.urlopen("https://flow-de0ch.vercel.app/", timeout=15).read().decode()
+              for c in sorted(set(re.findall(r'/_next/static/chunks/[^"]+\.js', html))):
+                  js = urllib.request.urlopen("https://flow-de0ch.vercel.app" + c, timeout=15).read().decode("utf-8", "ignore")
+                  m = re.search(r'apiKey:"([^"]+)",authDomain:"flow-epub\.firebaseapp\.com"', js)
+                  if m:
+                      key = m.group(1)
+                      break
+          assert key, "Could not resolve Firebase client API key"
+          print(f"::add-mask::{key}")
+          txt = open("project.yml").read()
+          assert 'FLOW_FIREBASE_API_KEY: ""' in txt
+          open("project.yml", "w").write(txt.replace('FLOW_FIREBASE_API_KEY: ""', f'FLOW_FIREBASE_API_KEY: "{key}"', 1))
+          PY
           xcodegen generate --quiet
       - name: FlowCore unit tests on macOS
         working-directory: ios/core
@@ -115,7 +133,7 @@ jobs:
             ${{ runner.temp }}/test.log
           if-no-files-found: ignore
       - name: Archive (unsigned)
-        if: inputs.upload || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: inputs.upload || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/ios-offline-reader'))
         run: |
           xcodebuild archive -project Flow.xcodeproj -scheme Flow -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath DerivedData -archivePath "$RUNNER_TEMP/app.xcarchive" \
@@ -124,7 +142,7 @@ jobs:
           grep -E "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -8 | while IFS= read -r l; do echo "::error title=archive::${l:0:900}"; done || true
           grep -q "ARCHIVE SUCCEEDED" "$RUNNER_TEMP/archive.log"
       - name: Export, cloud-sign and upload to TestFlight
-        if: inputs.upload || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: inputs.upload || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/ios-offline-reader'))
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
